@@ -1,3 +1,5 @@
+import { createSign } from 'node:crypto';
+
 // All AI features via Google Gemini (free-tier friendly): one multimodal model
 // for speech→entries, receipt OCR, weekly insights, and Q&A.
 export const CATEGORIES = [
@@ -10,14 +12,101 @@ export const CATEGORIES = [
 // Uncapped means the model's own ceiling applies instead (8192 for
 // gemini-2.0-flash), so truncation only happens if a response is
 // genuinely enormous, not because we clipped it short.
+let cachedVertexToken = '';
+let vertexTokenExpiresAt = 0;
+
+function base64Url(value) {
+  return Buffer.from(value).toString('base64url');
+}
+
+function vertexCredentials() {
+  const encoded = process.env.GOOGLE_CREDENTIALS_BASE64;
+  if (!encoded) {
+    throw new Error('GOOGLE_CREDENTIALS_BASE64 is not configured on the server');
+  }
+
+  let credentials;
+  try {
+    credentials = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+  } catch {
+    throw new Error('GOOGLE_CREDENTIALS_BASE64 must contain a base64-encoded service-account JSON file');
+  }
+
+  if (!credentials || typeof credentials !== 'object'
+      || typeof credentials.client_email !== 'string'
+      || typeof credentials.private_key !== 'string') {
+    throw new Error('GOOGLE_CREDENTIALS_BASE64 must contain service-account client_email and private_key');
+  }
+  return credentials;
+}
+
+async function vertexAccessToken(credentials) {
+  if (cachedVertexToken && Date.now() < vertexTokenExpiresAt) return cachedVertexToken;
+
+  const tokenUrl = 'https://oauth2.googleapis.com/token';
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const assertionHeader = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const assertionClaims = base64Url(JSON.stringify({
+    iss: credentials.client_email,
+    scope: 'https://www.googleapis.com/auth/cloud-platform',
+    aud: tokenUrl,
+    iat: issuedAt,
+    exp: issuedAt + 3600,
+  }));
+  const unsignedAssertion = `${assertionHeader}.${assertionClaims}`;
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsignedAssertion);
+  const assertion = `${unsignedAssertion}.${signer.sign(credentials.private_key, 'base64url')}`;
+
+  const res = await fetch(tokenUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Google OAuth token request failed (${res.status})`);
+  }
+  const data = await res.json();
+  if (!data.access_token) throw new Error('Google OAuth token response did not contain an access token');
+
+  cachedVertexToken = data.access_token;
+  vertexTokenExpiresAt = Date.now() + Math.max(0, (Number(data.expires_in) || 3600) - 60) * 1000;
+  return cachedVertexToken;
+}
+
+async function geminiRequestUrl(model) {
+  if (process.env.GEMINI_USE_VERTEX !== 'true') {
+    if (!process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not configured on the server');
+    return {
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      headers: {},
+    };
+  }
+
+  const credentials = vertexCredentials();
+  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || credentials.project_id;
+  if (!project) {
+    throw new Error('GOOGLE_CLOUD_PROJECT is not configured and the service-account JSON has no project_id');
+  }
+  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'global';
+  const accessToken = await vertexAccessToken(credentials);
+  return {
+    url: `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
+    headers: { authorization: `Bearer ${accessToken}` },
+  };
+}
+
 async function gemini(parts, { asJson = true, temperature = 0.2 } = {}) {
-  if (!process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not configured on the server');
   const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+  const { url, headers } = await geminiRequestUrl(model);
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
+    url,
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         generationConfig: {

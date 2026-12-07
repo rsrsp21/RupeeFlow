@@ -27,6 +27,7 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 - [Tech stack](#tech-stack)
 - [Folder structure](#folder-structure)
 - [Cloudflare D1 Setup](#cloudflare-d1-setup)
+- [Gemini configuration](#gemini-configuration)
 - [Run locally](#run-locally)
 - [Why it works on serverless](#why-it-works-on-serverless)
 - [How sync stays correct](#how-sync-stays-correct)
@@ -191,6 +192,25 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 
 Tables auto-create on the app's first request, so there's no migration step.
 
+## Gemini configuration
+
+By default, RupeeFlow calls Gemini through AI Studio using `GEMINI_API_KEY`.
+Create an API key at [Google AI Studio](https://aistudio.google.com/apikey)
+and keep `GEMINI_USE_VERTEX` unset or set it to `false`. An AI Studio API key
+is not a service-account credential.
+
+To use Vertex AI instead, set `GEMINI_USE_VERTEX=true` and provide
+`GOOGLE_CREDENTIALS_BASE64` as the base64 encoding of the **complete service
+account JSON file** downloaded from Google Cloud; it must include the
+credentials such as `client_email` and `private_key`. Set `GOOGLE_CLOUD_PROJECT`
+to the project ID, or leave it blank to use `project_id` from that JSON file.
+Set `GOOGLE_CLOUD_LOCATION` to the Vertex AI location, or leave it blank to use
+`global`. `GEMINI_MODEL` continues to select the model for either provider.
+
+Keep all of these values in server-side environment configuration (for example
+the deployment's server environment or local `.env`), never in `NEXT_PUBLIC_*`
+variables. See `.env.example` for the variable list.
+
 ### Clearing "Other" off old transfers
 
 Uncategorised used to be saved as the category `Other`, which is also a real
@@ -257,7 +277,7 @@ DELETE FROM transactions WHERE deleted = 1;
 
 ```bash
 npm install
-cp .env.example .env    # fill in the CLOUDFLARE_* vars, JWT_SECRET, GEMINI_API_KEY
+cp .env.example .env    # fill in the CLOUDFLARE_* vars, JWT_SECRET, and Gemini configuration
 npm run dev              # http://localhost:3000
 npm test                 # money math, sync merge, analytics, Ask SQL guard (node:test, no deps)
 ```
