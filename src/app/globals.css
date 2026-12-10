@@ -1638,12 +1638,14 @@ select {
 }
 /* The strip is the glass; its tiles are just dividers on it. */
 .kpi { background: transparent; }
-/* Sticky bars frost what scrolls under them instead of hiding it. The tint
-   is kept faint because the bar is only as wide as the content column: any
-   heavier and it shows as a box with hard edges before anything scrolls. */
+/* Sticky bars frost what scrolls under them instead of hiding it. Blur only:
+   a bar is only as wide as the content column, so any tint or saturation
+   changes the colour field inside it and its edges show as lines even with
+   nothing scrolled under it. Blurring a smooth gradient leaves it unchanged,
+   so at rest the bar is invisible. */
 .view-head, .insights-controls, .landing-nav {
-  background: color-mix(in srgb, var(--bg) 25%, transparent);
-  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  background: transparent;
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
 }
 /* A sheet sits inside .modal-backdrop, which already frosts the page. A
    backdrop filter on the sheet itself can't see past that overlay, and in
