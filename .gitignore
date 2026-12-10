@@ -7,3 +7,6 @@ out/
 .vercel
 *.tsbuildinfo
 .claude/
+
+# Copied from node_modules by scripts/copy-sql-wasm.mjs
+public/sqljs/

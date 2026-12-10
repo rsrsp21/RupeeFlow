@@ -1,43 +1,50 @@
 // Cloudflare D1 over its HTTP REST API — works from any host (Vercel, Render,
 // local dev), no Workers runtime needed. Tables auto-create on first request,
 // so deploys need only the three CLOUDFLARE_* env vars.
+// Encrypted storage: the server never holds anything it can read.
+//
+// vault_users  who can sign in. auth_hash checks a login proof derived on the
+//              device from the password; the password itself never arrives.
+//              wrapped_key / recovery_wrapped_key are the user's data key,
+//              locked by their password and by their recovery code — keys
+//              the server never sees, so it cannot open either copy.
+// records      every entry, account list, budget list, category list and
+//              profile, as one AES-GCM blob each. Only the sync bookkeeping
+//              (kind, id, timestamps, revision) is in the clear, because the
+//              server needs it to merge edits from several devices.
+// pairings     short-lived sealed hand-offs for signing in a new device with
+//              a QR code. Single use, gone after two minutes.
+//
+// New table names on purpose (vault_users, records), so this schema can never
+// collide with the old readable tables while they still exist.
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE IF NOT EXISTS vault_users (
   id TEXT PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
-  pass_hash TEXT NOT NULL,
-  salt TEXT NOT NULL,
-  name TEXT NOT NULL DEFAULT '',
+  auth_hash TEXT NOT NULL,
+  auth_salt TEXT NOT NULL,
+  wrapped_key TEXT NOT NULL,
+  recovery_hash TEXT NOT NULL,
+  recovery_salt TEXT NOT NULL,
+  recovery_wrapped_key TEXT NOT NULL,
+  notify_summary INTEGER NOT NULL DEFAULT 1,
+  notify_missed INTEGER NOT NULL DEFAULT 1,
+  notify_budget INTEGER NOT NULL DEFAULT 1,
+  notify_weekly INTEGER NOT NULL DEFAULT 1,
+  notify_midmonth INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS transactions (
-  id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS records (
   user_id TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('expense','income','transfer')),
-  amount INTEGER NOT NULL CHECK (amount >= 0),
-  category TEXT NOT NULL DEFAULT 'Other',
-  note TEXT NOT NULL DEFAULT '',
-  project TEXT NOT NULL DEFAULT '',
-  account TEXT NOT NULL DEFAULT 'Cash',
-  to_account TEXT NOT NULL DEFAULT '',
-  occurred_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  id TEXT NOT NULL,
+  blob TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   rev INTEGER NOT NULL DEFAULT 1,
-  deleted INTEGER NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT 'manual'
+  server_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, kind, id)
 );
-CREATE INDEX IF NOT EXISTS idx_tx_user_time ON transactions(user_id, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_tx_user_updated ON transactions(user_id, updated_at);
-CREATE TABLE IF NOT EXISTS budgets (
-  user_id TEXT NOT NULL,
-  month TEXT NOT NULL,
-  category TEXT NOT NULL,
-  amount INTEGER NOT NULL,
-  carry_forward INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, month, category)
-);
+CREATE INDEX IF NOT EXISTS idx_records_user_server ON records(user_id, server_at);
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -46,34 +53,11 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
-CREATE TABLE IF NOT EXISTS categories (
+CREATE TABLE IF NOT EXISTS pairings (
+  code TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  icon_svg TEXT NOT NULL DEFAULT '',
-  color TEXT NOT NULL DEFAULT '#9ca3af',
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, name)
-);
-CREATE TABLE IF NOT EXISTS holdings (
-  user_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'Other',
-  opening_balance INTEGER NOT NULL DEFAULT 0,
-  current_value INTEGER NOT NULL DEFAULT 0,
-  valued_at INTEGER NOT NULL DEFAULT 0,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, name)
-);
-CREATE TABLE IF NOT EXISTS accounts (
-  user_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  type TEXT NOT NULL DEFAULT 'Other',
-  opening_balance INTEGER NOT NULL DEFAULT 0,
-  limit_amount INTEGER NOT NULL DEFAULT 0,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, name)
+  blob TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
 );`;
 
 function endpoint() {
@@ -105,31 +89,11 @@ async function rawQuery(sql, params = []) {
   return results[results.length - 1] || { results: [], meta: {} };
 }
 
-// Columns added after the initial release — applied via ALTER since
-// `CREATE TABLE IF NOT EXISTS` is a no-op on tables that already exist.
-const MIGRATIONS = [
-  `ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''`,
-  // 'limit' is reserved in SQL, hence limit_amount. Credit cards only.
-  `ALTER TABLE accounts ADD COLUMN limit_amount INTEGER NOT NULL DEFAULT 0`,
-  // A holding's market value, and when it was last stated. valued_at = 0
-  // means "never valued" — the balance then falls back to contributions.
-  `ALTER TABLE holdings ADD COLUMN current_value INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE holdings ADD COLUMN valued_at INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE users ADD COLUMN notify_summary INTEGER NOT NULL DEFAULT 1`,
-  `ALTER TABLE users ADD COLUMN notify_missed INTEGER NOT NULL DEFAULT 1`,
-  `ALTER TABLE users ADD COLUMN notify_budget INTEGER NOT NULL DEFAULT 1`,
-  `ALTER TABLE users ADD COLUMN notify_weekly INTEGER NOT NULL DEFAULT 1`,
-  `ALTER TABLE users ADD COLUMN notify_midmonth INTEGER NOT NULL DEFAULT 1`,
-];
-
 let schemaRun;
 function ensureSchema() {
   if (!schemaRun) {
     schemaRun = (async () => {
       await rawQuery(SCHEMA);
-      for (const m of MIGRATIONS) {
-        try { await rawQuery(m); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
-      }
     })().catch((e) => { schemaRun = null; throw e; });
   }
   return schemaRun;

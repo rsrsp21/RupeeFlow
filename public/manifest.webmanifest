@@ -1,7 +1,7 @@
 {
   "name": "RupeeFlow: Effortless money tracking",
   "short_name": "RupeeFlow",
-  "description": "Minimalist budget and expense tracking with AI voice entry, receipt scanning and insights. Works offline.",
+  "description": "Minimalist budget and expense tracking with AI voice entry, receipt scanning and insights. End-to-end encrypted, works offline.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -123,7 +123,7 @@
       "tag": "rupeeflow-today",
       "template": "rupeeflow-today",
       "ms_ac_template": "/widget-today.json",
-      "data": "/api/widget/today",
+      "data": "/widget-today-data.json",
       "type": "application/json",
       "screenshots": [
         {

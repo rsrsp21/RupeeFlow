@@ -2,7 +2,6 @@ import { login, jsonRes, errRes } from '@/lib/auth';
 
 export async function POST(request) {
   try {
-    const { email, password } = await request.json().catch(() => ({}));
-    return jsonRes(await login(email, password));
+    return jsonRes(await login(await request.json().catch(() => ({}))));
   } catch (e) { return errRes(e); }
 }

@@ -7,7 +7,7 @@ import { useStore } from '@/lib/client/store';
 export default function SyncBadge() {
   const { syncState } = useStore();
   const label = syncState === 'online' ? 'Synced' : syncState === 'pending' ? 'Syncing' : 'Offline';
-  const tip = syncState === 'online' ? 'All entries synced'
+  const tip = syncState === 'online' ? 'All entries synced, end-to-end encrypted'
     : syncState === 'pending' ? 'Syncing your entries…'
     : 'Entries save on this device and sync when you reconnect';
   return (

@@ -3,9 +3,11 @@
   "version": "2.0.0",
   "private": true,
   "license": "MIT",
-  "description": "RupeeFlow \u2014 minimalist AI-powered budget & expenditure tracker (\u20b9)",
+  "description": "RupeeFlow — minimalist AI-powered budget & expenditure tracker (₹)",
   "scripts": {
+    "predev": "node scripts/copy-sql-wasm.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/copy-sql-wasm.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -15,8 +17,10 @@
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.469.0",
     "next": "^15.3.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "sql.js": "^1.17.0",
     "web-push": "^3.6.7"
   }
 }

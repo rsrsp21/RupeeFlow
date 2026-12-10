@@ -375,13 +375,7 @@ export default function Insights() {
         return;
       }
 
-      const { answer } = await store.api('/ai/ask', {
-        method: 'POST',
-        body: JSON.stringify({
-          question: q, summary: store.buildSummary(120),
-          today: new Date().toISOString().slice(0, 10),
-        }),
-      });
+      const answer = await store.askAI(q);
       // The answer always replaces the trailing pending bubble, so its index
       // is captured here rather than read back out of a state updater.
       let answerIdx = -1;
@@ -990,6 +984,9 @@ export default function Insights() {
               )}
               <button className="btn primary" type="submit" disabled={asking}><Send size={15} /></button>
             </form>
+            <p className="ask-privacy">
+              Only your question goes to the AI. Your ledger stays on this device, and nothing is kept.
+            </p>
             <div className="chips">
               {CHIPS.map(([label, q]) => (
                 <button key={label} className="chip" title={q} onClick={() => ask(q)}>{label}</button>

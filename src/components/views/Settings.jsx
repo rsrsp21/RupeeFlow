@@ -2,7 +2,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 // aliased — this module's own default export is already named Settings
-import { Download, Upload, LogOut, RefreshCw, Trash2, Pencil, Check, X, Bell, Smartphone, Settings as SettingsIcon, AlertTriangle } from 'lucide-react';
+import { Download, Upload, LogOut, RefreshCw, Trash2, Pencil, Check, X, Bell, Smartphone, Settings as SettingsIcon, AlertTriangle, ShieldCheck, QrCode, KeyRound } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useStore } from '@/lib/client/store';
 import { TAGLINE } from '@/lib/client/constants';
 import { pushSupported, currentSubscription, enablePush, disablePush } from '@/lib/client/pushClient';
@@ -12,6 +13,9 @@ import SettingsLink from '../SettingsLink';
 import MoneyLink from '../MoneyLink';
 import ConfirmModal from '../modals/ConfirmModal';
 import CategoriesPanel from '../CategoriesPanel';
+import LinkDeviceModal from '../modals/LinkDeviceModal';
+import { backdropMotion, panelMotion } from '../modals/TxModal';
+import { RecoveryCodeStep } from '../AuthView';
 
 export default function Settings() {
   const store = useStore();
@@ -86,6 +90,8 @@ export default function Settings() {
         </p>
       </div>
 
+      <PrivacyCard />
+
       <div className="card">
         <h3>Account</h3>
         <NameRow />
@@ -105,7 +111,7 @@ export default function Settings() {
       {confirmDeleteAccount && (
         <ConfirmModal
           title="Delete your account?"
-          message={`Everything for ${store.email} — every entry, budget, and account — will be permanently deleted. This can't be undone.`}
+          message={`Everything for ${store.email} — every entry, budget, and account — will be permanently deleted from this device and the server. This can't be undone.`}
           confirmLabel="Delete account"
           onConfirm={() => { setConfirmDeleteAccount(false); store.deleteAccount(); }}
           onCancel={() => setConfirmDeleteAccount(false)}
@@ -118,6 +124,64 @@ export default function Settings() {
         <span>{TAGLINE}</span>
       </footer>
     </section>
+  );
+}
+
+// What "encrypted" means here, plus the two things only a device holding the
+// key can do: hand it to a new device, and make a new recovery code.
+function PrivacyCard() {
+  const store = useStore();
+  const [linking, setLinking] = useState(false);
+  const [askNewCode, setAskNewCode] = useState(false);
+  const [newCode, setNewCode] = useState('');
+
+  async function makeCode() {
+    setAskNewCode(false);
+    try { setNewCode(await store.regenerateRecoveryCode()); }
+    catch (e) { store.toast("Couldn't make a new code: " + e.message); }
+  }
+
+  // The dialogs sit beside the card, not inside it: the card's frosted
+  // backdrop-filter makes it the containing block for anything
+  // position:fixed within it, which would trap the full-screen overlay
+  // inside the card's own box.
+  return (
+    <>
+    <div className="card">
+      <div className="card-head"><h3><ShieldCheck size={13} style={{ verticalAlign: '-2px' }} /> Privacy &amp; devices</h3></div>
+      <p className="muted small" style={{ marginBottom: 12 }}>
+        Your entries are encrypted on this device before they sync. The server stores only scrambled data it
+        can&apos;t read, and the key never leaves your devices. AI features send only what a question needs, and
+        nothing is kept.
+      </p>
+      <div className="acct-add" style={{ marginTop: 0 }}>
+        <button className="btn ghost" onClick={() => setLinking(true)}><QrCode size={14} /> Link a device</button>
+        <button className="btn ghost" onClick={() => setAskNewCode(true)}><KeyRound size={14} /> New recovery code</button>
+      </div>
+    </div>
+
+      <AnimatePresence>
+        {linking && <LinkDeviceModal key="link" onClose={() => setLinking(false)} />}
+        {askNewCode && (
+          <ConfirmModal key="ask"
+            title="Make a new recovery code?"
+            message="Your current recovery code will stop working straight away. Do this if you've lost it or think someone else has seen it."
+            confirmLabel="Make new code"
+            onConfirm={makeCode}
+            onCancel={() => setAskNewCode(false)}
+          />
+        )}
+        {newCode && (
+          <motion.div key="code" className="modal-backdrop" {...backdropMotion}>
+            <motion.div className="modal" {...panelMotion}>
+              <h3>Your new recovery code</h3>
+              <RecoveryCodeStep code={newCode} email={store.email} doneLabel="Done"
+                onDone={() => { setNewCode(''); store.toast('New recovery code saved'); }} />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 

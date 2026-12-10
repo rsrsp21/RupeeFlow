@@ -24,9 +24,11 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 ## Contents
 
 - [Features](#features)
+- [Privacy: end-to-end encryption](#privacy-end-to-end-encryption)
 - [Tech stack](#tech-stack)
 - [Folder structure](#folder-structure)
 - [Cloudflare D1 Setup](#cloudflare-d1-setup)
+- [Moving from the readable database](#moving-from-the-readable-database)
 - [Gemini configuration](#gemini-configuration)
 - [Run locally](#run-locally)
 - [Why it works on serverless](#why-it-works-on-serverless)
@@ -58,7 +60,7 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 
 **Ask, the assistant**
 - A chat sheet reachable from every Insights tab, with **voice both ways**: speak your question, and have any answer read aloud.
-- **Answers questions about anything in your ledger**, not only what was pre-aggregated: "what did chicken cost in August?", "which shop do I spend most at on weekends?". The model writes a read-only SQL query that is checked against a strict allowlist and run against a single-user subquery, so it can't see anyone else's rows or change anything (`src/lib/askSql.js`). Item questions match the item itself, not every dish that merely contains the word.
+- **Answers questions about anything in your ledger**, not only what was pre-aggregated: "what did chicken cost in August?", "which shop do I spend most at on weekends?". Only the question goes to the AI, which writes a read-only SQL query; the query is checked against a strict allowlist and **runs on your device**, in a throwaway in-memory SQLite (sql.js) holding your own entries (`src/lib/askSql.js`, `src/lib/client/localSql.js`). Only the result rows go back to be put into words. Item questions match the item itself, not every dish that merely contains the word.
 - **Records entries from the chat**: "add 200 for coffee" becomes a ledger entry, and the assistant asks only for what's missing (date, account) instead of guessing.
 
 **Savings, investments, and a real balance sheet**
@@ -99,6 +101,37 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 - Dark mode (default) and light, tabular numerals, spring animations, donut and trend charts. The design system is written up in [design.md](design.md).
 - Every screen is a real route, so browser back and Android's swipe-back walk the screens you visited instead of closing the app, and back dismisses an open sheet before leaving the screen.
 
+## Privacy: end-to-end encryption
+
+Nobody but the user can read what they record, including whoever runs the
+server. Everything is encrypted on the device before it syncs, and the server
+stores only blobs it has no key for.
+
+- **Keys are made on the device.** The password is stretched with PBKDF2
+  (600,000 rounds) into two keys: a login proof, which is all the server ever
+  receives, and an unlock key, which never leaves the device. A random data
+  key encrypts every record with AES-GCM; the server holds it only in locked
+  form. See `src/lib/vault.mjs`.
+- **Any device, same data.** Signing in anywhere with the same email and
+  password rebuilds the same keys. A device that is already signed in can
+  also hand its key to a new one with a **QR code** (Settings → Link a
+  device): the key travels inside the code, never through the server, and the
+  code works once, for two minutes.
+- **Recovery code.** Shown once at sign-up (and on demand in Settings). It is
+  the only way back in after a forgotten password: nobody can reset a password
+  for you, because nobody else can unlock your data.
+- **AI without storing anything.** AI features run on the server only for the
+  length of the request, get only what that feature needs, and nothing is
+  written to the database or logged. Ask sends the question, not the ledger
+  (see above).
+- **Notifications and the widget are written on the phone.** The server only
+  says which daily slot fired; the service worker writes the message from the
+  device's own copy, so amounts never pass through the server.
+
+What the server can still see: email addresses, how many records an account
+has and when they changed (needed to sync), and the notification settings.
+The trade-offs are in [privacy-design.md](privacy-design.md).
+
 ## Tech stack
 
 | Layer | Choice |
@@ -107,8 +140,8 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 | UI | React 19, [Framer Motion](https://www.framer.com/motion/), [Lucide](https://lucide.dev) icons, hand-written CSS (no UI kit) |
 | Database | [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) over its HTTP API, no driver needed, works from any host |
 | AI | [Google Gemini](https://ai.google.dev) (free tier) for speech/text parsing, receipt OCR, insights, coaching, the Ask assistant, and category icons |
-| Auth | Stateless HS256 JWTs and PBKDF2 password hashing, both via Web Crypto, zero auth dependencies |
-| Offline | IndexedDB outbox with incremental last-write-wins sync |
+| Auth & encryption | Device-side PBKDF2 + HKDF + AES-GCM (Web Crypto), stateless HS256 JWTs, zero crypto dependencies |
+| Offline | IndexedDB outbox of encrypted records, incremental last-write-wins sync |
 | Push | Web Push (VAPID) via `web-push`, sent from a cron route hit by an external scheduler |
 | Hosting | [Vercel](https://vercel.com) or [Render](https://render.com), genuinely serverless, no persistent connections anywhere |
 
@@ -121,39 +154,37 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 │   │   ├── (app)/                 # one shared shell, one route per screen
 │   │   │   ├── layout.jsx         # store + nav + FAB + modals + auth gate
 │   │   │   └── {page,ledger,money,budgets,insights,settings}/…
+│   │   ├── pair/page.jsx          # where a "Link a device" QR code lands
 │   │   ├── share-target/route.js  # fallback for the PWA share target (the SW handles it first)
 │   │   ├── globals.css            # design system (dark/light tokens)
 │   │   └── api/                   # backend (route handlers)
-│   │       ├── auth/{register,login,profile}/route.js
-│   │       ├── tx/route.js               # search/filter
-│   │       ├── tx/{push,pull}/route.js   # offline sync (LWW)
-│   │       ├── accounts/route.js         # accounts + opening balances/limits
-│   │       ├── holdings/route.js         # savings & investments
-│   │       ├── categories/route.js       # custom categories
-│   │       ├── budgets/route.js          # GET/PUT/DELETE
-│   │       ├── export/csv/route.js
+│   │       ├── auth/{register,login,recover,recovery,profile}/route.js
+│   │       ├── sync/{push,pull}/route.js # encrypted records, last-write-wins
+│   │       ├── pair/route.js             # park a sealed key for "Link a device"
+│   │       ├── pair/claim/route.js       # the new device collects it
 │   │       ├── push/{key,subscribe}/route.js
 │   │       ├── settings/notifications/route.js
 │   │       ├── cron/notify/route.js      # ?slot=morning|afternoon|evening|late
-│   │       ├── widget/today/route.js     # data for the "Spent today" widget
 │   │       ├── health/route.js
 │   │       └── ai/{voice,parse,receipt,categorize,category-icon,insights,coach,
 │   │              budget-suggest,ask,chat-entry}/route.js
 │   ├── lib/
 │   │   ├── db.js                  # Cloudflare D1 HTTP client + auto schema creation
-│   │   ├── auth.js                # PBKDF2 + JWT (Web Crypto, no deps)
+│   │   ├── vault.mjs              # end-to-end encryption: keys, recovery code, sealing (tested)
+│   │   ├── auth.js                # login-proof checks + JWT (Web Crypto, no deps)
+│   │   ├── records.js             # encrypted record sync + device pairing
 │   │   ├── passwordRules.js
-│   │   ├── transactions.js        # ledger ops, LWW sync, CSV
 │   │   ├── money.mjs              # pure balance math + sync merge rule (tested)
 │   │   ├── analytics.mjs          # local insights: trends, breakdowns, drift, outliers (tested)
-│   │   ├── askSql.js              # allowlist validator for assistant-written SQL (tested)
+│   │   ├── askSql.js              # allowlist validator + on-device table for assistant SQL (tested)
 │   │   ├── gemini.js              # all AI prompts/calls
 │   │   ├── push.js                # web-push sender
 │   │   ├── svgSanitize.js         # cleans AI-drawn category icons
 │   │   ├── noteMatch.js           # note normalization + history matching (shared client/server)
 │   │   └── client/                # browser-side
-│   │       ├── store.jsx          # React context: state + sync engine
-│   │       ├── idb.js             # IndexedDB (cache + offline outbox)
+│   │       ├── store.jsx          # React context: state, sign-in, encrypted sync engine
+│   │       ├── idb.js             # IndexedDB (readable local copy + encrypted outbox + key)
+│   │       ├── localSql.js        # runs the assistant's query on the device (sql.js)
 │   │       ├── applyParsed.js     # turns parsed voice/text/receipt output into entries
 │   │       ├── exporters.js       # CSV/PDF/JSON export engine
 │   │       ├── period.js          # day/week/month/year ranges
@@ -172,11 +203,13 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 │       ├── money/    AccountsPanel · SavingsPanel
 │       ├── modals/   TxModal · VoiceModal · PromptModal · BudgetModal · ExportModal
 │       │             AccountModal · AddAccountModal · HoldingModal · ReconcileModal · ConfirmModal
+│       │             LinkDeviceModal
 │       └── charts/   Donut · TrendBars · CategoryBars · Bars
-├── test/                          # money · analytics · asksql (node:test)
+├── test/                          # money · analytics · asksql · vault (node:test)
+├── scripts/copy-sql-wasm.mjs      # copies SQLite's wasm into public/ before dev/build
 ├── public/                        # PWA: manifest (shortcuts, share target, widget), sw.js, icons
 ├── design.md                      # design system
-├── privacy-design.md              # end-to-end encrypted "private mode" (design only, not built)
+├── privacy-design.md              # how the end-to-end encryption works, and what it costs
 └── start-rupeeflow.bat            # Windows: install deps, open the browser, run dev
 ```
 
@@ -191,6 +224,29 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 3. **Create an API token**: My Profile → API Tokens → Create Token → Custom token with permission **Account · D1 · Edit**.
 
 Tables auto-create on the app's first request, so there's no migration step.
+
+## Moving from the readable database
+
+The encrypted version uses new tables (`vault_users`, `records`, `pairings`)
+and never reads the old readable ones, so existing accounts can't carry over:
+everyone signs up again. Users who want their history can export a JSON
+backup from Settings first and restore it into the new account.
+
+Once the new version is deployed, delete the old tables in the D1 console
+(Cloudflare dashboard → D1 → your database → Console):
+
+```sql
+DROP TABLE IF EXISTS transactions;
+DROP TABLE IF EXISTS budgets;
+DROP TABLE IF EXISTS categories;
+DROP TABLE IF EXISTS holdings;
+DROP TABLE IF EXISTS accounts;
+DROP TABLE IF EXISTS users;
+DELETE FROM push_subscriptions;
+```
+
+`push_subscriptions` is emptied rather than dropped: the new version keeps the
+same table, but every row belongs to a user who no longer exists.
 
 ## Gemini configuration
 
@@ -219,75 +275,13 @@ Keep all of these values in server-side environment configuration (for example
 the deployment's server environment or local `.env`), never in `NEXT_PUBLIC_*`
 variables. See `.env.example` for the variable list.
 
-### Clearing "Other" off old transfers
-
-Uncategorised used to be saved as the category `Other`, which is also a real
-category someone can pick — so an unlabelled transfer and a deliberate "Other"
-were indistinguishable, and "show me what still needs a category" could not
-work. New entries store an empty category instead.
-
-Existing transfers keep `Other` and are read as uncategorised everywhere, so
-this is optional tidying rather than a required migration:
-
-```sql
-UPDATE transactions
-   SET category = '', updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000, rev = rev + 1
- WHERE type = 'transfer' AND category = 'Other' AND deleted = 0;
-```
-
-```bash
-npx wrangler d1 execute rupeeflow-db --remote --command "UPDATE transactions SET category = '', updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000, rev = rev + 1 WHERE type = 'transfer' AND category = 'Other' AND deleted = 0;"
-```
-
-Scoped to transfers on purpose. On an expense or income, `Other` may well have
-been chosen deliberately — balance adjustments write it on purpose — and
-clearing those would destroy a distinction that cannot be recovered.
-
-`updated_at` is bumped so the change syncs to every device; without it the
-rows look unchanged and each device keeps its old copy.
-
-### Clearing out deleted entries
-
-A deletion is a soft delete: the row stays with `deleted = 1`. That is not a
-recycle bin — it is how the deletion reaches your other devices. Sync is
-incremental (`pullTransactions` sends only rows with `updated_at > since`), so
-an absent row reads as *unchanged*, not *deleted*. The tombstone is the only
-thing that says "this is gone", and a device that never sees one will push the
-entry back up.
-
-So purge only tombstones old enough that every device has certainly synced past
-them:
-
-```sql
-DELETE FROM transactions
-WHERE deleted = 1
-  AND updated_at < (strftime('%s','now') - 2592000) * 1000;
-```
-
-```bash
-npx wrangler d1 execute rupeeflow-db --remote --command "DELETE FROM transactions WHERE deleted = 1 AND updated_at < (strftime('%s','now') - 2592000) * 1000;"
-```
-
-Count first if you want to see what will go:
-
-```sql
-SELECT COUNT(*) FROM transactions WHERE deleted = 1;
-```
-
-Deleting **every** tombstone regardless of age is only safe when each device
-has synced since the last deletion — otherwise the entries come back:
-
-```sql
-DELETE FROM transactions WHERE deleted = 1;
-```
-
 ## Run locally
 
 ```bash
 npm install
 cp .env.example .env    # fill in the CLOUDFLARE_* vars, JWT_SECRET, and Gemini configuration
 npm run dev              # http://localhost:3000
-npm test                 # money math, sync merge, analytics, Ask SQL guard (node:test, no deps)
+npm test                 # money math, sync merge, analytics, Ask SQL guard, encryption (node:test)
 ```
 
 On Windows, double-click `start-rupeeflow.bat` instead: it installs dependencies, opens the browser and starts the dev server.
@@ -300,10 +294,12 @@ to a non-existent account cancelling its own outflow, an investment counted
 as spending, a sale for more than cost basis losing the profit. Those are the
 failures that lose trust permanently, so they get assertions rather than
 vigilance. The same goes for `test/analytics.test.mjs` (the local insights)
-and `test/asksql.test.mjs`, which checks that assistant-written SQL can never
-reach another user's rows or write anything.
+`test/asksql.test.mjs`, which checks that assistant-written SQL can never
+write anything or reach beyond its one table, and `test/vault.test.mjs`, which
+checks that a record only decrypts with the right key, for the right user, in
+the slot it was written for.
 
-Push notifications are optional. Leave the `VAPID_*` and `CRON_SECRET` vars blank to skip that setup (see `.env.example` for what each one does). To turn them on, generate keys with `npx web-push generate-vapid-keys`, then point four triggers from any external cron service at `/api/cron/notify?slot=morning`, `afternoon`, `evening` and `late`, each sending `Authorization: Bearer <CRON_SECRET>`. Set `NEXT_PUBLIC_SITE_URL` to your deployed origin so shared images and link previews resolve.
+Push notifications are optional. Leave the `VAPID_*` and `CRON_SECRET` vars blank to skip that setup (see `.env.example` for what each one does). To turn them on, generate keys with `npx web-push generate-vapid-keys`, then point four triggers from any external cron service at `/api/cron/notify?slot=morning`, `afternoon`, `evening` and `late`, each sending `Authorization: Bearer <CRON_SECRET>`. The server sends only which slot fired; each phone writes the actual message from its own data. Set `NEXT_PUBLIC_SITE_URL` to your deployed origin so shared images and link previews resolve.
 
 ## Why it works on serverless
 
@@ -312,18 +308,27 @@ Serverless normally breaks database apps because each invocation is a fresh, sho
 - **No persistent connections.** D1 is reached over its HTTP API with `fetch`, so there's no pool to exhaust and nothing to keep warm.
 - **Stateless auth.** Sessions are HS256 JWTs verified from the secret, so any instance can serve any request with no shared memory or session store.
 - **Lazy schema.** Tables are created only if a query reports them missing, so cold starts don't pay an extra round-trip.
-- **Generous timeouts where they're needed.** Every AI route and the transaction sync routes set `maxDuration = 60`, since Vercel's default is 10s, which Gemini vision/audio calls (and syncing a large offline backlog) can exceed.
+- **Generous timeouts where they're needed.** Every AI route and the sync routes set `maxDuration = 60`, since Vercel's default is 10s, which Gemini vision/audio calls (and syncing a large offline backlog) can exceed.
 
 Verified with an empty database: cold start auto-creates tables, warm paths add no extra calls, and concurrent writes all apply cleanly.
 
 ## How sync stays correct
 
-Every entry has a client-generated UUID, `updated_at`, and `rev`. Offline edits queue in an IndexedDB outbox; on reconnect they push in a batch and the server applies **last-write-wins** per entry. Deletes are soft (`deleted=1`) so they propagate to all devices instead of resurrecting. Devices pull incrementally using an `updated_at` cursor. Your own edits sync right away; a longer background poll while the tab is visible (plus immediate sync on focus/reconnect) catches edits made on another device without polling the serverless functions every few seconds for every open tab. Balances are never stored; they're always derived, so no edit can ever corrupt history.
+Everything syncs as encrypted records of two kinds: one per ledger entry, and
+one per list (accounts, holdings, budgets, categories, profile). Each has an
+id, `updated_at` and `rev` in the clear, and its content sealed. Offline edits
+queue in an IndexedDB outbox, already encrypted; on reconnect they push in a
+batch and the server applies **last-write-wins** per record without opening
+it. Deletes are soft (`deleted` inside the entry) so they propagate to every
+device instead of resurrecting. Your own edits sync right away; a longer
+background poll while the tab is visible (plus immediate sync on
+focus/reconnect) catches edits made on another device. Balances are never
+stored; they're always derived, so no edit can ever corrupt history.
 
 Two details matter more than they look:
 
 - **The client mirrors the server's LWW rule exactly** (`updated_at`, then `rev` as the tiebreak). A looser comparison let a same-millisecond server row overwrite a newer local one — which, for a just-deleted entry, pulled the pre-delete version straight back in.
-- **Each pull rewinds its cursor by a day.** `updated_at` comes from the *writing device's* clock, so with two devices even slightly out of step, a write timestamped below the cursor would be skipped permanently and no amount of polling would recover it. Re-fetching a day of rows is cheap, and the merge makes re-applying a no-op.
+- **The pull cursor is the server's clock, not the device's.** Every record is stamped with `server_at` when it lands, and devices pull by that. Device clocks that disagree can no longer hide one device's writes from another, which a cursor on the writing device's `updated_at` used to allow.
 
 ## License
 

@@ -1,10 +1,23 @@
 'use client';
-// Central store: auth, ledger state, offline-first sync engine (outbox + LWW
-// pull cursor + polling for near-real-time cross-device updates).
+// Central store: auth, ledger state, and the offline-first sync engine.
+//
+// Everything the user records is end-to-end encrypted. The device keeps its
+// own readable copy (IndexedDB) and works from that; anything sent to the
+// server is sealed first with a key only the user's devices hold (see
+// src/lib/vault.mjs). The server stores and relays blobs it cannot open.
+//
+// Two kinds of record sync, both last-write-wins on (updated_at, rev):
+//   tx   one per ledger entry
+//   doc  one per list: accounts, holdings, budgets, categories, and the
+//        profile (the user's name) — each list is replaced whole on change
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { idbPut, idbAll, idbClear } from './idb';
+import { idbPut, idbAll, idbClear, idbGet, idbDelete, idbDeleteIf } from './idb';
 import { monthKey, ACCOUNTS as DEFAULT_ACCOUNTS } from './constants';
 import { buildNoteHistory, normalizeNote, normalizeGroup } from '../noteMatch';
+import {
+  deriveFromPassword, deriveFromRecoveryCode, newRecoveryCode, newDataKey, exportDataKey, importDataKey,
+  wrapDataKey, unwrapDataKey, encryptRecord, decryptRecord, newPairingKey, sealForPairing, openFromPairing, b64u,
+} from '../vault.mjs';
 // The money math lives outside React so it can be tested directly — see
 // test/money.test.mjs. These wrappers only supply current state.
 import {
@@ -48,26 +61,38 @@ function normalizeHolding(raw) {
   };
 }
 
-// This interval fires a real API call (/api/tx/pull, and /api/tx/push if the
-// outbox isn't empty) for every open, visible tab — regardless of whether
-// anything changed. It exists only to notice edits made on ANOTHER device
-// while this tab sits open and idle; your own edits already sync instantly
-// via syncSoon(), and focus/reconnect already trigger an immediate sync too.
-// Kept long specifically to avoid hammering the serverless functions with a
-// steady drumbeat of calls per concurrent user.
+// The user id is the JWT's subject. It is bound into every sealed record (see
+// encryptRecord), so it has to be known without a server round trip.
+function tokenUserId(token) {
+  try {
+    const part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(part + '==='.slice((part.length + 3) % 4))).sub || null;
+  } catch { return null; }
+}
+
+// The device's own calendar date. toISOString() is UTC, which for an IST user
+// is still yesterday until 5:30 in the morning.
+const localDay = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// This interval fires a real API call for every open, visible tab, whether or
+// not anything changed. It exists only to notice edits made on ANOTHER device
+// while this tab sits idle; your own edits sync straight away, and focus and
+// reconnect trigger a sync too. Kept long so the serverless functions aren't
+// hammered by a steady drumbeat of calls per user.
 const POLL_MS = 60000;
 
-// How far back each pull rewinds its cursor, to absorb clock differences
-// between a user's devices (see the comment at the pull call). Generous on
-// purpose: a day's worth of changed rows is a handful of records for a
-// personal ledger, and missing an update is far worse than re-fetching one.
-const PULL_OVERLAP_MS = 24 * 60 * 60 * 1000;
+// How far back each pull rewinds. The cursor is the server's own clock now,
+// so this only has to cover a write that landed while the previous pull was
+// running, not clock differences between devices.
+const PULL_OVERLAP_MS = 5 * 60 * 1000;
 
-// Set once this device has seen or written a real server-side account list.
-// Without it, "the server has no accounts" can't be told apart from "this
-// device predates account syncing", and the one-time backfill for the latter
-// would keep resurrecting accounts deleted on another device.
-const ACCOUNTS_PUSHED_KEY = 'rf_accounts_pushed';
+const DOC_IDS = ['accounts', 'holdings', 'budgets', 'categories', 'profile'];
+const isNewerStamp = (a, b) => !b
+  || a.updated_at > b.updated_at
+  || (a.updated_at === b.updated_at && (a.rev || 0) > (b.rev || 0));
 
 export function StoreProvider({ children }) {
   const [token, setToken] = useState(null);
@@ -78,18 +103,16 @@ export function StoreProvider({ children }) {
   const [budgets, setBudgets] = useState([]);
   // Starts empty rather than defaulting to Cash/Bank/UPI/... — a genuinely
   // new user picks their own first account (see AddAccountModal) instead of
-  // being handed five they may not all use. See the boot effect for how an
-  // *existing* user's account list gets derived if they never explicitly saved one.
+  // being handed five they may not all use.
   const [accounts, setAccounts] = useState([]);
   const [customCategories, setCustomCategories] = useState([]); // [{name, icon_svg, color}]
   const [holdings, setHoldings] = useState([]); // [{name, kind, opening_balance}]
   const [syncState, setSyncState] = useState('offline'); // offline|pending|online|error
   const [lastSync, setLastSync] = useState(0);
   // Flips true once the first sync attempt (success or failure) resolves —
-  // an existing user on a fresh device/browser has zero *local* accounts
-  // until their real history arrives from the server, so onboarding must
-  // wait for this rather than judging "zero accounts" off the pre-sync
-  // instant, which is what made the onboarding modal briefly flash for them.
+  // an existing user on a fresh device has zero *local* accounts until their
+  // history arrives, so onboarding must wait for this rather than judging
+  // "zero accounts" off the pre-sync instant.
   const [firstSyncDone, setFirstSyncDone] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const cursor = useRef(0);
@@ -97,10 +120,21 @@ export function StoreProvider({ children }) {
   const tokenRef = useRef(null);
   const accountsRef = useRef([]);
   const holdingsRef = useRef([]);
+  const budgetsRef = useRef([]);
+  const categoriesRef = useRef([]);
+  // The data key (a CryptoKey) and the user id it is bound to. Never in
+  // React state: nothing renders from them, and they must not end up in a
+  // devtools snapshot by accident.
+  const keyRef = useRef(null);
+  const uidRef = useRef(null);
+  // updated_at/rev of each list as this device last saw or wrote it.
+  const docStamps = useRef({});
   txsRef.current = txs;
   tokenRef.current = token;
   accountsRef.current = accounts;
   holdingsRef.current = holdings;
+  budgetsRef.current = budgets;
+  categoriesRef.current = customCategories;
 
   const toast = useCallback((msg) => {
     setToastMsg(msg);
@@ -124,54 +158,87 @@ export function StoreProvider({ children }) {
     return data;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Shows a list's value in the UI. Shared by local saves and by pulls.
+  const showDoc = useCallback((id, value) => {
+    if (id === 'accounts') setAccounts((Array.isArray(value) ? value : []).map(normalizeAccount));
+    else if (id === 'holdings') setHoldings((Array.isArray(value) ? value : []).map(normalizeHolding));
+    else if (id === 'budgets') setBudgets(Array.isArray(value) ? value : []);
+    else if (id === 'categories') setCustomCategories(Array.isArray(value) ? value : []);
+    else if (id === 'profile') {
+      const n = String(value?.name || '').slice(0, 80);
+      setName(n);
+      localStorage.setItem('rf_name', n);
+    }
+  }, []);
+
   // ── sync engine ──
   const syncing = useRef(false);
   const syncNow = useCallback(async () => {
-    if (!tokenRef.current || syncing.current) return;
+    if (!tokenRef.current || !keyRef.current || syncing.current) return;
     syncing.current = true;
     setSyncState('pending');
     try {
+      // Outbox entries are sealed when they are queued, so this (and the
+      // service worker's background sync) can send them without the key.
       const outbox = await idbAll('outbox');
-      if (outbox.length) {
-        await api('/tx/push', { method: 'POST', body: JSON.stringify({ transactions: outbox }) });
-        await idbClear('outbox');
+      for (let i = 0; i < outbox.length; i += 200) {
+        const chunk = outbox.slice(i, i + 200);
+        await api('/sync/push', {
+          method: 'POST',
+          body: JSON.stringify({
+            records: chunk.map((o) => ({ kind: o.kind, id: o.rid, blob: o.blob, updated_at: o.updated_at, rev: o.rev })),
+          }),
+        });
+        for (const o of chunk) await idbDeleteIf('outbox', o.id, (cur) => cur.blob === o.blob);
       }
-      // Rewind the cursor by a window rather than asking for strictly
-      // newer-than-what-we've-seen. `updated_at` is stamped with the *writing
-      // device's* Date.now(), so two devices with even slightly different
-      // clocks break the "cursor only moves forward" assumption: if this
-      // device pulled a row written at T' and another device then writes at
-      // T < T' (its clock is behind, or it was offline), that write has an
-      // updated_at below our cursor and `updated_at > since` skips it
-      // permanently — no amount of polling ever recovers it. That's how a
-      // deleted entry could stay deleted on the server yet keep counting
-      // toward totals here forever. Re-pulling a window's worth of rows every
-      // sync is cheap and the LWW merge below makes re-applying a no-op.
-      const since = Math.max(0, cursor.current - PULL_OVERLAP_MS);
-      const { transactions, serverTime } = await api(`/tx/pull?since=${since}`);
-      if (transactions.length) {
+
+      const key = keyRef.current, uid = uidRef.current;
+      let since = Math.max(0, cursor.current - PULL_OVERLAP_MS), after = '';
+      let serverTime = 0;
+      const incoming = [];
+      // Pages until the server says there is no more. Capped so a server
+      // fault can't spin this forever.
+      for (let page = 0; page < 200; page++) {
+        const res = await api(`/sync/pull?since=${since}&after=${encodeURIComponent(after)}`);
+        if (!serverTime) serverTime = res.serverTime;
+        for (const r of res.records || []) {
+          try {
+            incoming.push({ kind: r.kind, id: r.id, value: await decryptRecord(key, uid, r.kind, r.id, r.blob) });
+          } catch { /* not ours to read, or damaged: skip rather than stop syncing */ }
+        }
+        if (!res.more || !res.next) break;
+        since = res.next.since; after = res.next.after;
+      }
+
+      const txIn = incoming.filter((r) => r.kind === 'tx').map((r) => r.value);
+      if (txIn.length) {
         setTxs((prev) => {
           const next = { ...prev };
-          for (const t of transactions) {
-            const local = next[t.id];
-            // Mirror the server's own LWW rule exactly (updated_at, then rev
-            // as the tiebreak). A blanket `>=` let a same-millisecond server
-            // row overwrite a newer local one — which for a just-deleted
-            // entry meant pulling the pre-delete version straight back in
-            // and resurrecting it, deleted flag and all.
-            if (isNewerTx(t, local)) { next[t.id] = t; idbPut('tx', t); }
-            cursor.current = Math.max(cursor.current, t.updated_at);
+          for (const t of txIn) {
+            // Same rule the server applies: updated_at, then rev as the
+            // tiebreak. A blanket >= would let a same-millisecond server row
+            // overwrite a newer local delete and resurrect it.
+            if (t?.id && isNewerTx(t, next[t.id])) { next[t.id] = t; idbPut('tx', t); }
           }
           return next;
         });
       }
+      for (const r of incoming) {
+        if (r.kind !== 'doc' || !DOC_IDS.includes(r.id) || !r.value) continue;
+        if (!isNewerStamp(r.value, docStamps.current[r.id])) continue;
+        docStamps.current[r.id] = r.value;
+        idbPut('meta', { k: `doc:${r.id}`, v: r.value });
+        showDoc(r.id, r.value.v);
+      }
+
+      cursor.current = serverTime || cursor.current;
       await idbPut('meta', { k: 'cursor', v: cursor.current });
-      setLastSync(serverTime);
+      setLastSync(serverTime || Date.now());
       setSyncState('online');
     } catch {
       setSyncState(typeof navigator !== 'undefined' && navigator.onLine ? 'error' : 'offline');
     } finally { syncing.current = false; setFirstSyncDone(true); }
-  }, [api]);
+  }, [api, showDoc]);
 
   const syncTimer = useRef(null);
   const syncSoon = useCallback(() => {
@@ -179,14 +246,13 @@ export function StoreProvider({ children }) {
     syncTimer.current = setTimeout(syncNow, 400);
   }, [syncNow]);
 
-  // Save locally (instant UI + offline queue), then sync. Also registers a
-  // Background Sync tag (Chrome/Android) so the outbox still gets pushed by
-  // the service worker if the user closes the app before reconnecting —
-  // syncSoon() alone only helps while this page stays open.
-  const saveTx = useCallback(async (t) => {
-    setTxs((prev) => ({ ...prev, [t.id]: t }));
-    await idbPut('tx', t);
-    await idbPut('outbox', t);
+  // Seals a record and queues it. Also registers a Background Sync tag
+  // (Chrome/Android) so the service worker still sends it if the app is
+  // closed before reconnecting — syncSoon() only helps while this page is open.
+  const enqueue = useCallback(async (kind, id, value, updatedAt, rev) => {
+    if (!keyRef.current || !uidRef.current) return;
+    const blob = await encryptRecord(keyRef.current, uidRef.current, kind, id, value);
+    await idbPut('outbox', { id: `${kind}:${id}`, kind, rid: id, blob, updated_at: updatedAt, rev });
     syncSoon();
     try {
       const reg = await navigator.serviceWorker?.ready;
@@ -194,56 +260,48 @@ export function StoreProvider({ children }) {
     } catch {}
   }, [syncSoon]);
 
-  // ── budgets ──
-  // Optimistic: apply locally and resolve immediately so the UI never waits
-  // on the D1 round-trip; the PUT is fired in the background.
-  // Budgets have no outbox of their own, so a write made offline used to be
-  // lost the moment its PUT failed. That was survivable while an empty server
-  // response was ignored; now that an empty list is honoured (so deletions
-  // propagate), an unsent local budget would be wiped on reconnect instead.
-  // Failed writes queue here and are flushed before the next read.
-  const pendingBudgets = useRef([]);
-  const flushBudgets = useCallback(async () => {
-    if (!pendingBudgets.current.length) return;
-    const queue = pendingBudgets.current;
-    pendingBudgets.current = [];
-    for (const job of queue) {
-      try {
-        await api('/budgets', { method: job.method, body: JSON.stringify(job.body) });
-      } catch { pendingBudgets.current.push(job); }
-    }
-  }, [api]);
+  // Save locally (instant UI + offline queue), then sync.
+  const saveTx = useCallback(async (t) => {
+    setTxs((prev) => ({ ...prev, [t.id]: t }));
+    await idbPut('tx', t);
+    await enqueue('tx', t.id, t, Number(t.updated_at) || Date.now(), Number(t.rev) || 1);
+  }, [enqueue]);
 
+  // Replaces one whole list. Stamped one past whatever this device last saw,
+  // so a save always wins over the copy it was made from.
+  const saveDoc = useCallback(async (id, value) => {
+    const prev = docStamps.current[id];
+    const doc = {
+      v: value,
+      updated_at: Math.max(Date.now(), (prev?.updated_at || 0) + 1),
+      rev: (prev?.rev || 0) + 1,
+    };
+    docStamps.current[id] = doc;
+    showDoc(id, value);
+    await idbPut('meta', { k: `doc:${id}`, v: doc });
+    await enqueue('doc', id, doc, doc.updated_at, doc.rev);
+  }, [enqueue, showDoc]);
+
+  // ── budgets ──
+  // Applied locally at once; the outbox carries them when there's a network.
   const saveBudget = useCallback((b) => {
-    setBudgets((prev) => {
-      const i = prev.findIndex((x) => x.month === b.month && x.category === b.category);
-      const next = i >= 0 ? prev.map((x, j) => (j === i ? b : x)) : [...prev, b];
-      idbPut('meta', { k: 'budgets', v: next });
-      return next;
-    });
-    api('/budgets', { method: 'PUT', body: JSON.stringify({ budgets: [b] }) })
-      .catch(() => pendingBudgets.current.push({ method: 'PUT', body: { budgets: [b] } }));
-  }, [api]);
+    const prev = budgetsRef.current;
+    const i = prev.findIndex((x) => x.month === b.month && x.category === b.category);
+    const next = i >= 0 ? prev.map((x, j) => (j === i ? b : x)) : [...prev, b];
+    budgetsRef.current = next;
+    saveDoc('budgets', next);
+  }, [saveDoc]);
 
   const deleteBudget = useCallback((month, category) => {
-    setBudgets((prev) => {
-      const next = prev.filter((x) => !(x.month === month && x.category === category));
-      idbPut('meta', { k: 'budgets', v: next });
-      return next;
-    });
-    api('/budgets', { method: 'DELETE', body: JSON.stringify({ month, category }) })
-      .catch(() => pendingBudgets.current.push({ method: 'DELETE', body: { month, category } }));
-  }, [api]);
+    const next = budgetsRef.current.filter((x) => !(x.month === month && x.category === category));
+    budgetsRef.current = next;
+    saveDoc('budgets', next);
+  }, [saveDoc]);
 
-  // Loads whatever's already cached in IndexedDB for this device — txs,
-  // budgets, custom categories, and accounts (falling back to deriving
-  // accounts from real transaction history if no explicit list was ever
-  // saved; see the inline comment where that matters). Shared by the boot
-  // effect and authenticate(): logging in through the form doesn't reload
-  // the page, so without this it never ran at all — accounts stayed at its
-  // initial empty state until the first sync pull arrived over the network,
-  // which is exactly the multi-second window where "add your first
-  // account" onboarding incorrectly flashed for an existing user signing in.
+  // Loads whatever's already on this device: entries, every list, and the
+  // sync cursor. Shared by boot and sign-in, so an existing user signing in
+  // sees their cached data at once instead of an empty screen until the
+  // first pull lands.
   const hydrateFromCache = useCallback(async () => {
     const all = await idbAll('tx');
     const map = {};
@@ -251,91 +309,167 @@ export function StoreProvider({ children }) {
     setTxs(map);
     const metas = await idbAll('meta');
     cursor.current = metas.find((m) => m.k === 'cursor')?.v || 0;
-    setBudgets(metas.find((m) => m.k === 'budgets')?.v || []);
-    setCustomCategories(metas.find((m) => m.k === 'categories')?.v || []);
-    setHoldings((metas.find((m) => m.k === 'holdings')?.v || []).map(normalizeHolding));
-    const savedAccounts = metas.find((m) => m.k === 'accounts')?.v;
-    if (savedAccounts?.length) {
-      setAccounts(savedAccounts.map(normalizeAccount));
-    } else {
-      // No explicit list saved (an existing user who never happened to
-      // add/rename/remove an account, so saveAccounts() was never called) —
-      // derive one from their real transaction history instead.
-      const names = new Set();
-      // Non-deleted only — a deleted entry shouldn't conjure back an account
-      // the user no longer has anything in.
-      for (const tx of all) {
-        if (tx.deleted) continue;
-        if (tx.account) names.add(tx.account);
-        if (tx.to_account) names.add(tx.to_account);
-      }
-      if (names.size) {
-        const derived = [...names].map(normalizeAccount);
-        setAccounts(derived);
-        idbPut('meta', { k: 'accounts', v: derived });
-      }
+    docStamps.current = {};
+    for (const id of DOC_IDS) {
+      const doc = metas.find((m) => m.k === `doc:${id}`)?.v;
+      if (doc) docStamps.current[id] = doc;
+      showDoc(id, doc ? doc.v : (id === 'profile' ? { name: localStorage.getItem('rf_name') || '' } : []));
     }
-  }, []);
+  }, [showDoc]);
 
   // ── auth ──
-  const authenticate = useCallback(async (mode, emailIn, password, nameIn) => {
-    const res = await fetch(`/api/auth/${mode}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: emailIn, password, name: nameIn }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed');
-
-    // IndexedDB isn't namespaced per user, and logout() deliberately leaves
-    // it in place (so re-logging in as the SAME user is instant) — so if a
-    // DIFFERENT account was last cached on this device, that data must be
-    // wiped rather than loaded here. Otherwise this session would inherit
-    // their transactions/accounts, and hydrateFromCache would seed the sync
-    // cursor from their position — silently hiding this user's own older
-    // entries until a full resync happened to correct it.
-    const priorEmail = (await idbAll('meta')).find((m) => m.k === 'lastUserEmail')?.v;
-    if (priorEmail && priorEmail !== data.email) {
+  // Common to every way in: password, recovery code, and QR pairing.
+  const finishSignIn = useCallback(async ({ token: tok, email: em, user_id: uid, dataKey, name: nm }) => {
+    // IndexedDB isn't namespaced per user, and sign-out leaves it in place (so
+    // signing back in as the same user is instant). If a DIFFERENT account was
+    // cached here, wipe it rather than load it: otherwise this session would
+    // inherit their entries and their sync cursor.
+    const prior = await idbGet('meta', 'lastUserId');
+    if (prior?.v && prior.v !== uid) {
       await idbClear('tx'); await idbClear('outbox'); await idbClear('meta');
       cursor.current = 0;
     }
-
-    localStorage.setItem('rf_token', data.token);
-    localStorage.setItem('rf_email', data.email);
-    localStorage.setItem('rf_name', data.name || '');
-    // Also mirrored into IndexedDB — the service worker can't reach localStorage,
+    keyRef.current = dataKey;
+    uidRef.current = uid;
+    // A CryptoKey survives IndexedDB as-is (structured clone), so the next
+    // launch needs no password.
+    await idbPut('meta', { k: 'dataKey', v: dataKey });
+    await idbPut('meta', { k: 'lastUserId', v: uid });
+    localStorage.setItem('rf_token', tok);
+    localStorage.setItem('rf_email', em);
+    if (nm !== undefined) localStorage.setItem('rf_name', nm || '');
+    // Mirrored into IndexedDB — the service worker can't reach localStorage,
     // but needs the token to push the outbox during a Background Sync event.
-    idbPut('meta', { k: 'token', v: data.token });
-    idbPut('meta', { k: 'lastUserEmail', v: data.email });
+    await idbPut('meta', { k: 'token', v: tok });
     await hydrateFromCache();
-    setToken(data.token); setEmail(data.email); setName(data.name || '');
+    setToken(tok); setEmail(em);
   }, [hydrateFromCache]);
 
-  // Optimistic: reflect the new name instantly, sync to the server in the
-  // background, and roll back with a toast if that save actually fails.
-  const saveName = useCallback((nameIn) => {
-    const clean = (nameIn || '').trim().slice(0, 80);
-    const prev = name;
-    localStorage.setItem('rf_name', clean);
-    setName(clean);
-    api('/auth/profile', { method: 'PUT', body: JSON.stringify({ name: clean }) }).catch(() => {
-      localStorage.setItem('rf_name', prev);
-      setName(prev);
-      toast("Couldn't save name. Check your connection.");
+  const postAuth = async (path, body) => {
+    const res = await fetch(`/api/auth/${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     });
-  }, [api, name, toast]);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed');
+    return data;
+  };
 
+  const login = useCallback(async (emailIn, password) => {
+    const { authKey, wrapKey } = await deriveFromPassword(emailIn, password);
+    const data = await postAuth('login', { email: emailIn, auth_key: authKey });
+    let dataKey;
+    try { dataKey = await unwrapDataKey(data.wrapped_key, wrapKey); }
+    catch { throw new Error('Signed in, but this device could not unlock your data. Try your password again.'); }
+    await finishSignIn({ ...data, dataKey });
+  }, [finishSignIn]);
+
+  // Creates the account and returns its recovery code WITHOUT signing in yet:
+  // the sign-up screen shows the code first, and calls finish() once the user
+  // has saved it. Signing in straight away would swap the screen out from
+  // under the only moment the code is ever shown.
+  const register = useCallback(async (emailIn, password, nameIn) => {
+    const pw = await deriveFromPassword(emailIn, password);
+    const dataKey = await newDataKey();
+    const recoveryCode = newRecoveryCode();
+    const rec = await deriveFromRecoveryCode(emailIn, recoveryCode);
+    const data = await postAuth('register', {
+      email: emailIn,
+      auth_key: pw.authKey,
+      wrapped_key: await wrapDataKey(dataKey, pw.wrapKey),
+      recovery_auth: rec.authKey,
+      recovery_wrapped_key: await wrapDataKey(dataKey, rec.wrapKey),
+    });
+    const cleanName = String(nameIn || '').trim().slice(0, 80) || data.email.split('@')[0];
+    return {
+      recoveryCode,
+      finish: async () => {
+        await finishSignIn({ ...data, dataKey, name: cleanName });
+        await saveDoc('profile', { name: cleanName });
+      },
+    };
+  }, [finishSignIn, saveDoc]);
+
+  // Forgotten password: the recovery code unlocks the data key, which is then
+  // locked again under the new password.
+  const recoverAccount = useCallback(async (emailIn, code, newPassword) => {
+    const rec = await deriveFromRecoveryCode(emailIn, code);
+    const { recovery_wrapped_key } = await postAuth('recover', { email: emailIn, recovery_auth: rec.authKey });
+    const dataKey = await unwrapDataKey(recovery_wrapped_key, rec.wrapKey);
+    const pw = await deriveFromPassword(emailIn, newPassword);
+    const data = await postAuth('recover', {
+      email: emailIn, recovery_auth: rec.authKey,
+      auth_key: pw.authKey, wrapped_key: await wrapDataKey(dataKey, pw.wrapKey),
+    });
+    await finishSignIn({ ...data, dataKey });
+  }, [finishSignIn]);
+
+  // A new recovery code, from a device that already holds the key. The old
+  // code stops working the moment the server accepts this one.
+  const regenerateRecoveryCode = useCallback(async () => {
+    if (!keyRef.current) throw new Error('This device is not unlocked');
+    const code = newRecoveryCode();
+    const rec = await deriveFromRecoveryCode(email, code);
+    await api('/auth/recovery', {
+      method: 'PUT',
+      body: JSON.stringify({ recovery_auth: rec.authKey, recovery_wrapped_key: await wrapDataKey(keyRef.current, rec.wrapKey) }),
+    });
+    return code;
+  }, [api, email]);
+
+  // ── linking another device by QR code ──
+  // This device seals its key with a one-off pairing key and parks the sealed
+  // copy on the server for two minutes. The pairing key rides only in the QR
+  // code's link, after the "#", which browsers never send to a server, so the
+  // server relays something it cannot open.
+  const createPairingLink = useCallback(async () => {
+    if (!keyRef.current) throw new Error('This device is not unlocked');
+    const pairingKey = newPairingKey();
+    const blob = await sealForPairing(pairingKey, { k: b64u(await exportDataKey(keyRef.current)), name });
+    const { code, expires_at } = await api('/pair', { method: 'POST', body: JSON.stringify({ blob }) });
+    return { url: `${window.location.origin}/pair#${code}.${pairingKey}`, expires_at };
+  }, [api, name]);
+
+  const cancelPairingLink = useCallback(() => api('/pair', { method: 'DELETE' }).catch(() => {}), [api]);
+
+  // The new device's side: the code and pairing key come from the QR link.
+  const claimPairing = useCallback(async (code, pairingKey) => {
+    const res = await fetch('/api/pair/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not link this device');
+    let payload;
+    try { payload = await openFromPairing(pairingKey, data.blob); }
+    catch { throw new Error('That QR code is damaged. Show a new one and scan again.'); }
+    await finishSignIn({ ...data, dataKey: await importDataKey(payload.k), name: payload.name || '' });
+  }, [finishSignIn]);
+
+  // Kept for callers that still say authenticate('login', ...).
+  const authenticate = useCallback((mode, emailIn, password) => {
+    if (mode !== 'login') throw new Error('Use register() to create an account');
+    return login(emailIn, password);
+  }, [login]);
+
+  const saveName = useCallback(async (nameIn) => {
+    await saveDoc('profile', { name: (nameIn || '').trim().slice(0, 80) });
+  }, [saveDoc]);
+
+  // Signing out forgets the key and the session. The readable copy of the
+  // ledger stays on this device so signing back in is instant; it is wiped if
+  // a different account signs in here.
   const logout = useCallback(() => {
     localStorage.removeItem('rf_token');
     localStorage.removeItem('rf_email');
     localStorage.removeItem('rf_name');
-    idbPut('meta', { k: 'token', v: null });
-    window.location.reload();
+    keyRef.current = null;
+    Promise.all([
+      idbPut('meta', { k: 'token', v: null }),
+      idbDelete('meta', 'dataKey'),
+    ]).finally(() => window.location.reload());
   }, []);
 
-  // Permanent: erases the account and every entry/budget/subscription tied
-  // to it server-side, then wipes the local cache too (unlike logout, which
-  // leaves it in place so signing back in as the same user is instant —
-  // that cache would just be orphaned data once the account is gone).
+  // Permanent: erases the account and every record server-side, then wipes
+  // this device too.
   const deleteAccount = useCallback(async () => {
     await api('/auth/profile', { method: 'DELETE' });
     localStorage.removeItem('rf_token');
@@ -348,130 +482,48 @@ export function StoreProvider({ children }) {
 
   // ── boot: restore session + hydrate from IndexedDB (works fully offline) ──
   useEffect(() => {
-    const t = localStorage.getItem('rf_token');
-    setToken(t);
-    setEmail(localStorage.getItem('rf_email') || '');
-    setName(localStorage.getItem('rf_name') || '');
     (async () => {
-      if (t) {
+      const t = localStorage.getItem('rf_token');
+      const keyRow = t ? await idbGet('meta', 'dataKey').catch(() => null) : null;
+      if (t && keyRow?.v) {
+        keyRef.current = keyRow.v;
+        uidRef.current = tokenUserId(t);
+        setToken(t);
+        setEmail(localStorage.getItem('rf_email') || '');
+        setName(localStorage.getItem('rf_name') || '');
         idbPut('meta', { k: 'token', v: t }); // keep the SW's mirror in sync too
-        // Passive restore of the current session, not a new login — just
-        // keep the marker current, never clear anything here (that only
-        // happens in authenticate(), at the moment a *different* user logs in).
-        const currentEmail = localStorage.getItem('rf_email') || '';
-        if (currentEmail) idbPut('meta', { k: 'lastUserEmail', v: currentEmail });
         // Doing this before setBooted(true), with nothing else awaited in
         // between, matters: React batches the setState calls inside it into
-        // the same commit as booted flipping, so the app never observes an
-        // in-between render where booted is already true but accounts is
-        // still empty (see hydrateFromCache's own comment for what that used
-        // to cause).
+        // the same commit as booted flipping, so the app never renders a
+        // moment where booted is true but the lists are still empty.
         await hydrateFromCache();
+      } else if (t) {
+        // A session with no key (site data partly cleared): nothing here can
+        // be decrypted, so start again at sign-in.
+        localStorage.removeItem('rf_token');
       }
       setBooted(true);
     })();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   }, [hydrateFromCache]);
 
-  // Same derivation as in the boot effect above, but reactive — covers the
-  // one case that one-time check at boot can't: a *fresh device* with no
-  // local IndexedDB cache, where accounts only becomes derivable once the
-  // first sync pull actually arrives (which happens well after booted flips
-  // to true). Harmless no-op otherwise, since it bails out the instant
-  // accounts is non-empty.
-  useEffect(() => {
-    if (!booted || accounts.length > 0) return;
-    const list = Object.values(txs).filter((t) => !t.deleted);
-    if (!list.length) return;
-    const names = new Set();
-    for (const t of list) { if (t.account) names.add(t.account); if (t.to_account) names.add(t.to_account); }
-    if (!names.size) return;
-    const derived = [...names].map(normalizeAccount);
-    setAccounts(derived);
-    idbPut('meta', { k: 'accounts', v: derived });
-  }, [txs, booted, accounts.length]);
-
-  // Budgets/categories/accounts previously were only ever fetched once, right
-  // after login — so a change made on another device (like adding an
-  // account) never showed up here until you signed out and back in. Pulled
-  // this into its own function so it can run on the same cadence as
-  // transaction sync (poll/focus/online), not just at login.
-  const refreshMeta = useCallback(async () => {
-    // Anything that failed to send goes out before we read, so a queued write
-    // is never overwritten by the state it hasn't reached yet.
-    await flushBudgets();
-    try {
-      // No length guard: an empty list is a valid answer meaning "every
-      // budget was deleted". Skipping it left the deletion of a last budget
-      // permanently invisible on every other device, since each poll hit the
-      // same guard and kept the stale copy.
-      const { budgets: remote } = await api('/budgets');
-      setBudgets(remote || []);
-      idbPut('meta', { k: 'budgets', v: remote || [] });
-    } catch {}
-    try {
-      const { categories: remote } = await api('/categories');
-      setCustomCategories(remote || []);
-      idbPut('meta', { k: 'categories', v: remote || [] });
-    } catch {}
-    try {
-      const { accounts: remote } = await api('/accounts');
-      if (remote?.length) {
-        const normalized = remote.map(normalizeAccount);
-        setAccounts(normalized);
-        idbPut('meta', { k: 'accounts', v: normalized });
-        localStorage.setItem(ACCOUNTS_PUSHED_KEY, '1');
-      } else if (accountsRef.current.length && localStorage.getItem(ACCOUNTS_PUSHED_KEY) !== '1') {
-        // An empty remote list is ambiguous on its own: it means either "this
-        // device has a local list from before accounts synced at all" or "the
-        // user deleted every account". Backfilling on the first reading is
-        // right; doing it on the second would resurrect what they deleted.
-        // The marker tells them apart — it is only set once this device has
-        // seen or written a real server list, so the backfill can fire at
-        // most once and never again afterwards.
-        api('/accounts', { method: 'PUT', body: JSON.stringify({ accounts: accountsRef.current }) })
-          .then(() => localStorage.setItem(ACCOUNTS_PUSHED_KEY, '1'))
-          .catch(() => {});
-      } else {
-        // Genuinely emptied on another device — mirror it.
-        setAccounts([]);
-        idbPut('meta', { k: 'accounts', v: [] });
-      }
-    } catch {}
-    try {
-      const { holdings: remote } = await api('/holdings');
-      if (remote?.length) {
-        const normalized = remote.map(normalizeHolding);
-        setHoldings(normalized);
-        idbPut('meta', { k: 'holdings', v: normalized });
-      } else if (holdingsRef.current.length) {
-        api('/holdings', { method: 'PUT', body: JSON.stringify({ holdings: holdingsRef.current }) }).catch(() => {});
-      }
-    } catch {}
-  }, [api, flushBudgets]);
-
-  // Escape hatch for a device that already drifted out of sync before the
-  // overlap window above existed — an edit or delete older than the window
-  // can't be recovered by normal polling, since the cursor has permanently
-  // moved past it. Resetting the cursor to 0 makes the next pull re-fetch
-  // the entire ledger; the LWW merge then overwrites every stale local row
-  // with the server's version. Deliberately does NOT clear local data first,
-  // so a failed pull can't leave the device empty.
+  // Escape hatch for a device that drifted out of sync: re-fetch everything.
+  // The merge overwrites every stale local row with the server's version.
+  // Deliberately does NOT clear local data first, so a failed pull can't
+  // leave the device empty.
   const resync = useCallback(async () => {
     cursor.current = 0;
     await idbPut('meta', { k: 'cursor', v: 0 });
     await syncNow();
-    await refreshMeta();
-  }, [syncNow, refreshMeta]);
+  }, [syncNow]);
 
   // ── near-real-time: poll while visible, sync on focus/online ──
   useEffect(() => {
     if (!token) return;
     syncNow();
-    refreshMeta();
-    const iv = setInterval(() => { if (document.visibilityState === 'visible') { syncNow(); refreshMeta(); } }, POLL_MS);
-    const onFocus = () => { syncNow(); refreshMeta(); };
-    const onOnline = () => { syncNow(); refreshMeta(); };
+    const iv = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, POLL_MS);
+    const onFocus = () => syncNow();
+    const onOnline = () => syncNow();
     const onOffline = () => setSyncState('offline');
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
@@ -482,7 +534,7 @@ export function StoreProvider({ children }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [token, syncNow, api, refreshMeta]);
+  }, [token, syncNow]);
 
   // ── derived helpers (always recomputed from ledger — integrity by design) ──
   const live = useCallback(() => Object.values(txsRef.current).filter((t) => !t.deleted), []);
@@ -546,11 +598,7 @@ export function StoreProvider({ children }) {
   };
 
   // ── accounts ──
-  // Used to only save locally (IndexedDB) with no server call at all, so an
-  // account added on one device never reached any other until the next
-  // login re-derived it from synced transaction history. Now pushed to
-  // /api/accounts like budgets/categories already were, with an optimistic
-  // apply + rollback on failure (same pattern as saveName).
+  // One encrypted list, replaced whole on any add/rename/remove.
   const saveAccounts = useCallback(async (list) => {
     const seen = new Set();
     const clean = [];
@@ -560,59 +608,43 @@ export function StoreProvider({ children }) {
       seen.add(a.name.toLowerCase());
       clean.push(a);
     }
-    const prev = accounts;
-    setAccounts(clean);
-    await idbPut('meta', { k: 'accounts', v: clean });
-    try {
-      await api('/accounts', { method: 'PUT', body: JSON.stringify({ accounts: clean }) });
-      localStorage.setItem(ACCOUNTS_PUSHED_KEY, '1');
-    } catch (e) {
-      setAccounts(prev);
-      idbPut('meta', { k: 'accounts', v: prev });
-      toast("Couldn't save that — check your connection and try again");
-      throw e;
-    }
-  }, [api, accounts, toast]);
+    accountsRef.current = clean;
+    await saveDoc('accounts', clean);
+  }, [saveDoc]);
 
   // What icon an account (by name, as stored on a transaction) should use —
   // 'Other' for anything renamed/removed since the transaction was recorded.
   const accountType = (name) => accounts.find((a) => a.name === name)?.type || 'Other';
 
   // ── custom categories ──
-  // Generates the icon and persists the category server-side in one round
-  // trip (see /api/ai/category-icon) — returns the saved record so the
-  // caller (TxModal) can select it immediately.
-  const addCustomCategory = useCallback(async (name) => {
-    const saved = await api('/ai/category-icon', { method: 'POST', body: JSON.stringify({ name }) });
-    setCustomCategories((prev) => {
-      const next = [...prev.filter((c) => c.name !== saved.name), saved];
-      idbPut('meta', { k: 'categories', v: next });
-      return next;
-    });
+  // The server only draws the icon; the category itself goes into the user's
+  // encrypted category list. Returns the saved record so the caller (TxModal)
+  // can select it immediately.
+  const addCustomCategory = useCallback(async (nameIn) => {
+    const saved = await api('/ai/category-icon', { method: 'POST', body: JSON.stringify({ name: nameIn }) });
+    const next = [...categoriesRef.current.filter((c) => c.name !== saved.name), saved];
+    categoriesRef.current = next;
+    await saveDoc('categories', next);
     return saved;
-  }, [api]);
+  }, [api, saveDoc]);
 
   // Deleting a category can't just drop it — any transaction still tagged
   // with it would point at a category with no definition/icon, and any
   // budget for it would silently stop tracking anything. Reassign those
-  // transactions to "Other" and drop budgets for it first, same as picking
-  // "Other" manually would have done.
-  const removeCustomCategory = useCallback(async (name) => {
-    const affected = Object.values(txsRef.current).filter((t) => !t.deleted && t.category === name);
+  // transactions to uncategorised and drop budgets for it first.
+  const removeCustomCategory = useCallback(async (nameIn) => {
+    const affected = Object.values(txsRef.current).filter((t) => !t.deleted && t.category === nameIn);
     for (const t of affected) {
       await saveTx({ ...t, category: '', updated_at: Date.now(), rev: (t.rev || 0) + 1 });
     }
-    for (const b of budgets.filter((x) => x.category === name)) {
+    for (const b of budgetsRef.current.filter((x) => x.category === nameIn)) {
       deleteBudget(b.month, b.category);
     }
-    setCustomCategories((prev) => {
-      const next = prev.filter((c) => c.name !== name);
-      idbPut('meta', { k: 'categories', v: next });
-      return next;
-    });
-    api('/categories', { method: 'DELETE', body: JSON.stringify({ name }) }).catch(() => {});
+    const next = categoriesRef.current.filter((c) => c.name !== nameIn);
+    categoriesRef.current = next;
+    await saveDoc('categories', next);
     return affected.length;
-  }, [api, saveTx, budgets, deleteBudget]);
+  }, [saveTx, deleteBudget, saveDoc]);
 
   // Balance per account, derived from the ledger: income in, expense out,
   // transfers move between the two named accounts.
@@ -663,18 +695,9 @@ export function StoreProvider({ children }) {
       seen.add(h.name.toLowerCase());
       clean.push(h);
     }
-    const prev = holdingsRef.current;
-    setHoldings(clean);
-    await idbPut('meta', { k: 'holdings', v: clean });
-    try {
-      await api('/holdings', { method: 'PUT', body: JSON.stringify({ holdings: clean }) });
-    } catch (e) {
-      setHoldings(prev);
-      idbPut('meta', { k: 'holdings', v: prev });
-      toast("Couldn't save that — check your connection and try again");
-      throw e;
-    }
-  }, [api, toast]);
+    holdingsRef.current = clean;
+    await saveDoc('holdings', clean);
+  }, [saveDoc]);
 
   // Repoints the ledger only — it deliberately does NOT write the account
   // list. The caller is editing other fields in the same action and holds
@@ -698,28 +721,20 @@ export function StoreProvider({ children }) {
     return moved + moved2;
   }, [renameTxField]);
 
-  // Categories are keyed by (user_id, name) server-side, so a rename is a
-  // create-then-delete rather than an update. The new name reuses the old
-  // icon instead of burning another AI generation on it.
+  // A rename keeps the icon instead of burning another AI generation on it,
+  // then repoints every entry that used the old name.
   const renameCustomCategory = useCallback(async (oldName, newName) => {
     const clean = String(newName || '').trim();
     if (!clean || clean === oldName) return 0;
-    const prev = customCategories.find((c) => c.name === oldName);
-    if (customCategories.some((c) => c.name.toLowerCase() === clean.toLowerCase())) {
+    const list = categoriesRef.current;
+    if (list.some((c) => c.name.toLowerCase() === clean.toLowerCase())) {
       throw new Error('A category with that name already exists');
     }
-    await api('/categories', {
-      method: 'PUT',
-      body: JSON.stringify({ name: clean, icon_svg: prev?.icon_svg || '', color: prev?.color || '#9ca3af' }),
-    });
-    api('/categories', { method: 'DELETE', body: JSON.stringify({ name: oldName }) }).catch(() => {});
-    setCustomCategories((list) => {
-      const next = list.map((c) => (c.name === oldName ? { ...c, name: clean } : c));
-      idbPut('meta', { k: 'categories', v: next });
-      return next;
-    });
+    const next = list.map((c) => (c.name === oldName ? { ...c, name: clean } : c));
+    categoriesRef.current = next;
+    await saveDoc('categories', next);
     return renameTxField('category', oldName, clean);
-  }, [api, customCategories, renameTxField]);
+  }, [saveDoc, renameTxField]);
 
   // Restore from a JSON export. Deliberately a MERGE, not a wipe-and-replace:
   // the same file is used to move to a new device (where merging is a
@@ -752,25 +767,19 @@ export function StoreProvider({ children }) {
       if (add.length) { await saveHoldings([...holdingsRef.current, ...add]); counts.holdings = add.length; }
     }
     if (Array.isArray(data.categories)) {
+      const have = new Set(categoriesRef.current.map((c) => c.name.toLowerCase()));
       const added = [];
       for (const c of data.categories) {
-        const name = String(c?.name || '').trim();
-        if (!name || customCategories.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
-        try {
-          await api('/categories', {
-            method: 'PUT',
-            body: JSON.stringify({ name, icon_svg: c.icon_svg || '', color: c.color || '#9ca3af' }),
-          });
-          added.push({ name, icon_svg: c.icon_svg || '', color: c.color || '#9ca3af' });
-          counts.categories++;
-        } catch {}
+        const cname = String(c?.name || '').trim().slice(0, 60);
+        if (!cname || have.has(cname.toLowerCase())) continue;
+        have.add(cname.toLowerCase());
+        added.push({ name: cname, icon_svg: String(c.icon_svg || ''), color: c.color || '#9ca3af' });
       }
       if (added.length) {
-        setCustomCategories((prev) => {
-          const next = [...prev, ...added.filter((a) => !prev.some((p2) => p2.name === a.name))];
-          idbPut('meta', { k: 'categories', v: next });
-          return next;
-        });
+        const next = [...categoriesRef.current, ...added];
+        categoriesRef.current = next;
+        await saveDoc('categories', next);
+        counts.categories = added.length;
       }
     }
     if (Array.isArray(data.budgets)) {
@@ -814,7 +823,7 @@ export function StoreProvider({ children }) {
     }
     await syncNow();
     return counts;
-  }, [api, saveAccounts, saveHoldings, saveBudget, saveTx, syncNow, customCategories]);
+  }, [saveAccounts, saveHoldings, saveBudget, saveTx, syncNow, saveDoc]);
 
 
 
@@ -1031,9 +1040,43 @@ export function StoreProvider({ children }) {
     };
   };
 
+  // The assistant, without the ledger leaving the device. The question goes
+  // up and comes back as a query; the query runs here, on this device's own
+  // copy; only its result rows go back up to be put into words. Questions a
+  // query can't answer (balances, net worth) use the on-device summary.
+  // If anything in the query path fails, the summary answer is the fallback.
+  const askAI = useCallback(async (question) => {
+    const today = localDay();
+    const summary = buildSummary(120);
+    const ledger = live();
+    // The categories actually in use, most used first, so the model can
+    // narrow "chicken" to the grocery kind rather than the restaurant kind.
+    const used = {};
+    for (const t of ledger) if (t.category) used[t.category] = (used[t.category] || 0) + 1;
+    const categories = Object.keys(used).sort((a, b) => used[b] - used[a]).slice(0, 40);
+
+    let rows = null;
+    try {
+      const { sql } = await api('/ai/ask', {
+        method: 'POST', body: JSON.stringify({ stage: 'plan', question, today, categories }),
+      });
+      if (sql) {
+        const { runLocalQuery } = await import('./localSql');
+        rows = await runLocalQuery(sql, ledger);
+      }
+    } catch { rows = null; }
+
+    const { answer } = await api('/ai/ask', {
+      method: 'POST',
+      body: JSON.stringify({ question, summary, today, ...(rows ? { rows } : {}) }),
+    });
+    return answer;
+  }, [api]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const value = {
     token, email, name, booted, txs, budgets, accounts, holdings, realHoldings, nameClashes, isHoldingName, customCategories, syncState, lastSync, firstSyncDone, toastMsg,
     api, toast, syncNow, resync, importBackup, saveTx, saveBudget, deleteBudget, saveAccounts, authenticate, saveName, logout, deleteAccount,
+    login, register, recoverAccount, regenerateRecoveryCode, createPairingLink, cancelPairingLink, claimPairing, askAI,
     live, totals, inMonth, catSpend, effectiveBudget, noteHistory, groupNames, accountBalances, holdingBalances, holdingContributed, netWorth, saveHoldings, accountType, buildSummary,
     renameAccountRefs, renameHoldingRefs, renameCustomCategory,
     addCustomCategory, removeCustomCategory,

@@ -1,165 +1,136 @@
-# Private mode — design notes
+# End-to-end encryption — design notes
 
-**Status: not built.** This is a design record, written after a conversation
-about storing user data privately. Nothing here is implemented. Read it before
-starting, and update it if the decisions change.
+**Status: built.** Every account is end-to-end encrypted; there is no
+readable mode. This file records how it works, what it costs, and what is
+still open. Update it if any of this changes.
 
-## Why
+## The promise
 
-A prospective user asked, reasonably: *"if you store my expenses and income,
-who else can see them?"* Today the answer is "we can" — D1 holds readable
-rows, and `buildSummary()` sends aggregates, item notes and account names to
-Google's Gemini API from the server.
+*"Nobody but you can read your entries. We store only data we can't open,
+and the AI keeps nothing."*
 
-The goal is to be able to answer honestly: **"nobody. We hold ciphertext we
-cannot decrypt."**
+The threat this is built against is the server side: whoever runs the app,
+whoever gets the database, whoever reads the logs. The user's own device is
+trusted — it keeps a readable copy of their ledger, because that is what makes
+the app fast and usable offline.
 
-## Where the app already is
+## How it works
 
-Worth knowing before planning work, because it is most of the way there:
-
-- **IndexedDB is already the primary store.** The app writes locally first
-  (`store.jsx`), reads from cache on boot (`hydrateFromCache`), and syncs to
-  D1 in the background. The server is a sync relay, not the source of truth.
-- **The analysis is already local.** `src/lib/analytics.mjs` computes the
-  month/quarter/year breakdowns, category shares, outliers, price drift and
-  missing bills entirely on-device, with no API call.
-- **Only the assistant needs the server.** Chat, coach cards and the weekly
-  review are the sole features that require readable data off-device.
-
-So private mode is mostly *removing* a dependency, not building a new engine.
-
-## The decision: encrypted D1, not Google Drive
-
-Both were considered. Encrypted D1 wins on effort by a wide margin.
-
-| | Encrypted D1 | Google Drive `appDataFolder` |
-|---|---|---|
-| Sync engine | Reuses outbox + LWW merge unchanged | Second transport to write and debug |
-| Auth | None new | OAuth, token refresh, revocation |
-| Approval | None | **Google verification** — weeks, needs privacy policy and demo video; unverified apps show a warning screen |
-| Users without a Google account | Fine | Locked out |
-| Actual security | Server holds ciphertext | Readable by whoever holds the token |
-
-Drive's advantage is emotional — *"it's in my Drive"* — not technical. That is
-a legitimate reason to offer it eventually, but it is paying for perception,
-and it should not block shipping the security benefit.
-
-**Plan: encrypted D1 first. Drive later as a storage-location option, if
-anyone actually asks for it.**
-
-## What encryption costs (decided, not negotiable)
-
-These follow from real client-side encryption. They are the price, not
-implementation shortcuts:
-
-1. **Admin cannot read user data.** No debugging a user's wrong balance by
-   looking, no restoring lost data, no server-side migrations over real rows.
-   A privacy guarantee that can be overridden is not one.
-2. **No server-side AI in private mode.** The AI has no special powers — it is
-   an API you POST text to. It cannot decrypt. For it to answer questions,
-   something must hold plaintext. Decrypting on-device and sending that to
-   Google is the same exposure by a longer route, not more private.
-3. **No password reset for the data.** Lose the key and the recovery phrase
-   and the data is gone permanently, for the user and for us.
-
-For (1) there is an honest middle path if support becomes a problem:
-a **"share diagnostics with support"** button where the *user* decrypts and
-sends a snapshot deliberately. Access by consent, not by backdoor.
-
-## Modes
-
-The storage choice is made at signup and drives what AI is available:
-
-| Mode | Data at rest | AI |
-|---|---|---|
-| **Cloud** (default) | Readable in D1, as today | Full — chat, coach, item questions |
-| **Private** | AES-GCM ciphertext in D1 | Local analytics only |
-
-Framing for the user: *"Want AI? It needs readable data on our server. Want
-privacy? Your data stays unreadable to us, and the app still analyses it on
-your device."*
-
-Cloud should stay the default and Private an informed opt-in — some users
-**will** lock themselves out, and that should be a choice they made knowingly.
-
-Mode switching should be allowed both ways, and each direction is real work:
-Private → Cloud decrypts and uploads; Cloud → Private re-encrypts and needs a
-genuine "delete my server data" path.
-
-## Key management — the actual hard part
-
-The crypto is small (WebCrypto AES-GCM, on the order of 50 lines). Key
-handling is where this succeeds or fails.
-
-### The failure this must survive
-
-*User clears site data, signs in again.*
-
-Today that is harmless: IndexedDB is wiped, they log in, the app re-downloads
-from D1. With encryption, clearing site data also destroys the key. They would
-pull down all their ciphertext and be unable to read a byte of it. The login
-password does not help — it authenticates them to the server, it does not
-decrypt anything.
-
-Naive implementation = **cleared cache destroys the data**. Unacceptable for a
-finance app; people clear caches, replace phones and reinstall browsers.
-
-### The fix: derive the key, do not merely store it
+### Keys (`src/lib/vault.mjs`)
 
 ```
-key = PBKDF2(passphrase, salt = user id, ~200k iterations, SHA-256)
+password ──PBKDF2-SHA256, 600k rounds, salt = SHA-256("rupeeflow:" + email)──▶ master
+master ──HKDF "rupeeflow auth"──▶ authKey   sent at login; server stores PBKDF2(authKey)
+master ──HKDF "rupeeflow wrap"──▶ wrapKey   never leaves the device
+
+dataKey   random AES-256-GCM key, made once at sign-up; encrypts every record
 ```
 
-IndexedDB then holds a *cache* of the key, not the only copy. Clear the cache,
-log in, type the passphrase, and the identical key is re-derived. Same on a new
-device. Nothing about the key ever reaches the server.
+The server stores `dataKey` twice, locked: once with `wrapKey` (the password)
+and once with a key derived from the recovery code. It can open neither.
 
-That turns "cleared cache = data destroyed" into "cleared cache = type your
-passphrase once", which is how password managers already behave.
+- **Salt from the email**, not from the server, so login needs no extra round
+  trip and a server can't hand out a fake salt. The cost: changing an email
+  address would mean re-deriving everything (there is no email change today).
+- **The password never reaches the server**, so password rules are checked on
+  the device only.
 
-### Passphrase options
+### Records (`src/lib/records.js`, the sync engine in `store.jsx`)
 
-- **A — reuse the login password.** Best UX, one secret. Requires deriving the
-  key client-side *before* the password is sent, and never transmitting the raw
-  password. A password change forces re-encryption.
-- **B — separate encryption passphrase.** Cleanly isolated; the server never
-  sees it, and password resets do not touch encryption. Costs a second secret
-  to remember.
-- **C — generated recovery phrase.** 12 random words shown once. Strongest and
-  immune to weak passwords, but easy to lose.
+One table, `records (user_id, kind, id, blob, updated_at, rev, server_at)`.
 
-**Recommendation: A + C.** Passphrase for daily use, recovery phrase as the
-backstop, so losing one does not lose the data.
+- `kind = 'tx'` — one per ledger entry.
+- `kind = 'doc'` — one per list: `accounts`, `holdings`, `budgets`,
+  `categories`, `profile`. Each list is replaced whole on change.
 
-Escrowing a key copy on the server is *not* an option — it restores admin
-access and voids the entire guarantee.
+`blob` is `v1.` + base64url(12-byte nonce ‖ AES-GCM ciphertext). The associated
+data is `rec|<user_id>|<kind>|<id>`, so a blob only decrypts in the slot it was
+written for — the server can't move records between users or swap two records
+without decryption failing.
 
-### Required UX guards
+Sync is last-write-wins on (`updated_at`, `rev`), decided by the server without
+opening anything. The pull cursor is `server_at`, the server's own clock, which
+fixed the old clock-skew problem where one device's writes could hide behind
+another device's cursor.
 
-- Force confirmation of the recovery phrase at setup (type 3 of the 12 words
-  back) — an unconfirmed phrase is an unsaved phrase.
-- State plainly: *"We cannot reset this. If you lose it, your data is gone."*
-- Push regular JSON exports. The export builder already exists, and a local
-  unencrypted backup is a real safety net.
+The outbox holds records **already encrypted**, so the service worker's
+background sync can send them without ever touching the key.
 
-## Rough effort
+### Recovery code
 
-| Piece | Effort | Notes |
-|---|---|---|
-| Mode choice at signup + settings | Small | UI plus a flag |
-| AES-GCM encrypt/decrypt in the sync layer | Medium | Transport is unchanged; encrypt on the way out, decrypt on the way in |
-| Key derivation + recovery phrase + flows | **Medium-high** | The risky part |
-| Gating AI by mode | Small | Analytics are already local |
-| Drive `appDataFolder` (later, optional) | Medium-high | OAuth, verification, conflicts |
+25 random bytes shown as 40 Crockford base32 characters in groups of five
+(no I, L, O or U; common confusions are corrected on input). Shown once after
+sign-up behind an "I've saved it" check, and regenerable from Settings (which
+voids the old one).
 
-## Open questions
+"Forgot password" takes email + recovery code + new password: the device
+proves it holds the code, unlocks `dataKey` with it, and locks it again under
+the new password. The code itself never reaches the server.
 
-- Which fields get encrypted? Encrypting `occurred_at` and `amount` too would
-  break server-side ordering and the CSV export route — likely encrypt
-  `note`/`category`/`account` and keep timestamps in clear for sync ordering.
-  **Decide before building**; it changes the sync queries.
-- What happens to an existing account that switches to Private — migrate in
-  place, or require a fresh export/import?
-- Does the share-target / service worker path need the key, and if so how does
-  it get it while the app is closed?
+### Linking a device by QR code
+
+On a signed-in device, Settings → Link a device:
+
+1. It makes a one-off pairing key, seals `{dataKey, name}` with it, and parks
+   the sealed blob on the server (`/api/pair`), getting back a random code.
+2. The QR code is a link: `/pair#<code>.<pairingKey>`. Browsers never send the
+   part after `#` to a server, so the server has the blob but not the key.
+3. The new device opens the link, taps **Link this device**, claims the blob
+   (`/api/pair/claim` — single use, deleted as it is read, expires after two
+   minutes), opens it, and is signed in.
+
+Anyone who photographs a live code can link a device — the same trade-off as
+WhatsApp Web. The two-minute window and single use limit it.
+
+### AI without storage
+
+AI routes are stateless: they get what one feature needs, call Gemini, and
+return. Nothing is written to the database and nothing is logged.
+
+**Ask** sends only the question (plus the user's category names) to have a
+query written. The query runs **on the device**, in a throwaway in-memory
+SQLite (sql.js, loaded on first use) holding only that user's entries. Only
+the result rows go back to be put into words. Balance-type questions use the
+on-device summary instead.
+
+Other features send the summary they always did (totals, item names, account
+names) for that request only.
+
+### Notifications and the widget
+
+The cron route knows only who is subscribed, their notification settings, and
+whether any encrypted entry arrived today (from `server_at`, never content).
+It sends just the slot name; the service worker writes the actual message from
+the device's own IndexedDB copy. The Windows widget reads the same local copy.
+
+## What the server can still see
+
+- Email addresses, and when each account was created.
+- How many records an account has, of which kind, and when each last changed.
+- Notification settings and push subscription endpoints.
+- During an AI request only: what that request sends (never stored).
+
+## What this costs (accepted, not negotiable)
+
+1. **No one can reset a password for a user.** Lose both the password and the
+   recovery code, and the data is gone — for the user and for us.
+2. **No support by looking.** A wrong balance can't be debugged by reading the
+   database; a user would have to export and share their own data.
+3. **No server-side queries over user data.** No server CSV export, no
+   server-computed notification figures, no admin reports over amounts.
+4. **Old accounts did not carry over.** The move to encryption started from an
+   empty database; users restore from a JSON export if they have one.
+
+## Still open
+
+- **Password change** while signed in isn't built (only reset via the
+  recovery code). It would re-lock `dataKey` under the new password; no
+  records need re-encrypting.
+- **Sign-out keeps the readable local copy** (so signing back in is instant)
+  and forgets the key. A "remove this device's data" option on sign-out would
+  suit shared devices.
+- **iPhone home-screen apps** keep storage separate from Safari, so a QR link
+  opened by the camera signs in Safari, not the installed app. Signing in with
+  the password inside the installed app works.
+- **Pseudonymising the AI summary** (account names as "Account A") would
+  shrink what AI requests carry further.

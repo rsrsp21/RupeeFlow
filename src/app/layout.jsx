@@ -5,7 +5,7 @@ import './globals.css';
 const manrope = Manrope({ subsets: ['latin'], variable: '--font-body', display: 'swap' });
 const sora = Sora({ subsets: ['latin'], variable: '--font-display', display: 'swap' });
 
-const description = 'AI-powered ₹ expense tracker: speak or scan an expense, get a real budget with pacing, and a weekly review that actually helps.';
+const description = 'AI-powered ₹ expense tracker: speak or scan an expense, get a real budget with pacing, and a weekly review that actually helps. End-to-end encrypted: nobody but you can read your data.';
 
 export const metadata = {
   // Absolute base for OG/Twitter image URLs — without it Next falls back to

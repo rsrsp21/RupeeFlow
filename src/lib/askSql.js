@@ -6,15 +6,14 @@
 // which reads as the assistant being useless when the rows were there the
 // whole time. Letting the model write the query removes that ceiling.
 //
-// The obvious hazard is that this is a shared multi-tenant table, so a
-// generated query must be structurally incapable of reading another user's
-// rows or changing anything. Two independent defences, because a prompt
-// instruction is not a security control:
+// The model's output is untrusted, so a generated query must be incapable of
+// changing anything or reaching beyond the one table it is given. Two
+// independent defences, because a prompt instruction is not a security
+// control:
 //
 //   1. The query is checked here against a strict allowlist grammar.
-//   2. It runs against a single-user subquery, not the base table — the
-//      user_id filter is bound by us, is not something the model can write,
-//      and cannot be escaped by anything the grammar permits.
+//   2. It runs on the device, in a throwaway in-memory database holding only
+//      this user's own entries, so there is nothing else to reach.
 //
 // A rejected query is not retried or "fixed up": the caller falls back to
 // answering from the summary alone.
@@ -49,21 +48,36 @@ export function validateSql(sql) {
   return { ok: true, sql: s };
 }
 
-// Wraps the model's query so `tx` resolves to this user's rows only. The
-// LIMIT is applied outside the model's query, so it holds even if the model
-// wrote its own larger one.
-export function buildScopedSql(userSql, maxRows = 200) {
-  return `WITH tx AS (
-      SELECT type, amount / 100.0 AS rupees, category, note, project,
-             account, to_account, source,
-             date(occurred_at / 1000, 'unixepoch') AS day,
-             strftime('%Y-%m', occurred_at / 1000, 'unixepoch') AS month,
-             strftime('%Y', occurred_at / 1000, 'unixepoch') AS year,
-             occurred_at
-        FROM transactions
-       WHERE user_id = ? AND deleted = 0
-    )
-    SELECT * FROM (${userSql}) LIMIT ${Number(maxRows) | 0}`;
+// The query now runs on the user's own device, against an in-memory table
+// built from their own ledger only (see runLocalQuery in lib/client/localSql.js),
+// so there are no other users' rows anywhere near it. The checks above still
+// apply: the model's output is untrusted text either way.
+//
+// The table the model is told about, row by row. Dates are the device's local
+// calendar, so "August" means August where the user lives, not in UTC.
+export const TX_COLUMNS = ['type', 'rupees', 'category', 'note', 'project', 'account', 'to_account', 'source', 'day', 'month', 'year', 'occurred_at'];
+
+const pad = (n) => String(n).padStart(2, '0');
+export function txViewRows(list) {
+  const out = [];
+  for (const t of list || []) {
+    if (!t || t.deleted) continue;
+    const d = new Date(Number(t.occurred_at));
+    const year = String(d.getFullYear());
+    const month = `${year}-${pad(d.getMonth() + 1)}`;
+    out.push([
+      t.type, (Number(t.amount) || 0) / 100, t.category || '', t.note || '', t.project || '',
+      t.account || '', t.to_account || '', t.source || 'manual',
+      `${month}-${pad(d.getDate())}`, month, year, Number(t.occurred_at) || 0,
+    ]);
+  }
+  return out;
+}
+
+// The cap sits outside the model's query, so it holds even if the model
+// wrote its own larger LIMIT.
+export function limitedSql(userSql, maxRows = 200) {
+  return `SELECT * FROM (${userSql}) LIMIT ${Number(maxRows) | 0}`;
 }
 
 // Shown to the model so it knows what it may reference. Deliberately describes

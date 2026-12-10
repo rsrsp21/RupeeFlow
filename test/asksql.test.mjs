@@ -6,7 +6,7 @@
 // Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSql, buildScopedSql } from '../src/lib/askSql.js';
+import { validateSql, txViewRows, limitedSql, TX_COLUMNS } from '../src/lib/askSql.js';
 
 const rejected = (sql) => assert.equal(validateSql(sql).ok, false, `should reject: ${sql}`);
 
@@ -45,23 +45,21 @@ test('validate: a real item question passes', () => {
   assert.match(r.sql, /GROUP BY month/);
 });
 
-test('scoping: the user filter is bound by us, outside the model query', () => {
-  const scoped = buildScopedSql('SELECT SUM(rupees) FROM tx');
-  // The placeholder must sit in OUR wrapper: the model never writes the
-  // predicate that decides whose rows these are.
-  assert.match(scoped, /WHERE user_id = \? AND deleted = 0/);
-  assert.match(scoped, /LIMIT 200/);
+test('local table: deleted entries are left out and amounts become rupees', () => {
+  const at = new Date(2026, 7, 15, 10).getTime();
+  const rows = txViewRows([
+    { type: 'expense', amount: 12550, category: 'Food', note: 'chicken', occurred_at: at },
+    { type: 'expense', amount: 999, note: 'gone', occurred_at: at, deleted: 1 },
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].length, TX_COLUMNS.length);
+  assert.equal(rows[0][TX_COLUMNS.indexOf('rupees')], 125.5);
+  // Local calendar, not UTC: 15 August stays 15 August.
+  assert.equal(rows[0][TX_COLUMNS.indexOf('day')], '2026-08-15');
+  assert.equal(rows[0][TX_COLUMNS.indexOf('month')], '2026-08');
 });
 
-test('scoping: a tautology in the model query cannot widen it', () => {
-  // "OR 1=1" passes the grammar — it must still be powerless, because the
-  // scope lives in an outer CTE it cannot reach.
-  const scoped = buildScopedSql('SELECT * FROM tx WHERE 1=1');
-  const cte = scoped.slice(0, scoped.indexOf('SELECT * FROM ('));
-  assert.match(cte, /user_id = \?/);
-});
-
-test('scoping: the row cap is applied outside the model query', () => {
-  const scoped = buildScopedSql('SELECT * FROM tx LIMIT 999999');
-  assert.match(scoped, /\) LIMIT 200$/);
+test('local table: the row cap sits outside the model query', () => {
+  const sql = limitedSql('SELECT * FROM tx LIMIT 999999');
+  assert.match(sql, /\) LIMIT 200$/);
 });

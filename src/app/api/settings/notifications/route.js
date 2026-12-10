@@ -8,7 +8,7 @@ export async function GET(request) {
     
     const { rows } = await q(
       `SELECT notify_summary, notify_missed, notify_budget, notify_weekly, notify_midmonth 
-       FROM users WHERE id = ?`, 
+       FROM vault_users WHERE id = ?`, 
       [userId]
     );
     
@@ -35,7 +35,7 @@ export async function POST(request) {
     } = body;
 
     await q(
-      `UPDATE users SET 
+      `UPDATE vault_users SET 
         notify_summary = ?, 
         notify_missed = ?, 
         notify_budget = ?, 

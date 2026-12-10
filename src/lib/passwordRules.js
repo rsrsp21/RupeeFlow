@@ -1,5 +1,6 @@
-// Shared between the client (live checklist) and the server (auth.js) so the
-// rules can never drift apart. Pure regex — safe to import from either side.
+// Checked on the device only: with end-to-end encryption the password never
+// reaches the server, so there is nothing for the server to check. Used by
+// the sign-up and password-reset checklists. Pure regex.
 export const PASSWORD_RULES = [
   { label: 'At least 8 characters', test: (pw) => pw.length >= 8 },
   { label: 'One uppercase letter', test: (pw) => /[A-Z]/.test(pw) },
