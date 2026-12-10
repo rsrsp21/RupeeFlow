@@ -296,7 +296,11 @@ select {
 }
 
 /* ── shell ── */
-.app { display: flex; min-height: 100dvh; }
+/* overflow-x: clip lets the pinned header frost run off the right edge of
+   the screen without adding a sideways scroll (see .view-head::before).
+   Clip rather than hidden: hidden would make this a scroll container and
+   stop the sticky header sticking. */
+.app { display: flex; min-height: 100dvh; overflow-x: clip; }
 .nav {
   width: 208px; padding: 16px 12px 20px; display: flex; flex-direction: column; gap: 2px;
   /* A floating glass panel inset from the window edge, not a full-height
@@ -351,14 +355,14 @@ select {
    pixel of scroll, the same way the bottom tab bar is always flush. With
    top padding on .main instead, the header only reached the top after you'd
    scrolled past that padding, leaving a bare gap above it before then. */
-.main { flex: 1; padding: 0 clamp(18px, 4.5vw, 56px) 120px; max-width: 920px; }
+.main { flex: 1; --gutter: clamp(18px, 4.5vw, 56px); padding: 0 var(--gutter) 120px; max-width: 920px; }
 /* Sticks to the top of the page (the window scrolls, not .main — see the
    view-transition comment in App.jsx) once you scroll past it, the same way
-   the bottom tab bar is always pinned. Needs its own opaque background since
-   content now scrolls underneath it instead of past it. */
+   the bottom tab bar is always pinned. Content scrolls underneath it, which
+   the frost layer behind it covers (see .view-head::before). */
 .view-head {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
-  position: sticky; top: 0; z-index: 15; background: var(--bg); padding: 14px 0 12px; margin-bottom: 2px;
+  position: sticky; top: 0; z-index: 15; padding: 14px 0 12px; margin-bottom: 2px;
 }
 /* flex so a leading screen icon sits on the text's optical centre line;
    Dashboard has no icon and is unaffected by the gap. overflow-wrap is a
@@ -1526,7 +1530,7 @@ select {
   /* Settings isn't a tab at all on mobile — it's reached via SettingsLink
      beside each screen's heading (.view-head-utils below) instead. */
   .settings-item, .desktop-only-item { display: none; }
-  .main { padding: 0 16px 170px; }   /* top padding moved onto the sticky .view-head itself */
+  .main { --gutter: 16px; padding: 0 var(--gutter) 170px; }   /* top padding moved onto the sticky .view-head itself */
   .grid-2 { grid-template-columns: 1fr; }
   .filter-row { grid-template-columns: 1fr 1fr 1fr; }
   /* Its own bubble beside the floating bar, the same height so they read as
@@ -1638,15 +1642,27 @@ select {
 }
 /* The strip is the glass; its tiles are just dividers on it. */
 .kpi { background: transparent; }
-/* Sticky bars frost what scrolls under them instead of hiding it — but only
-   once something has (html.scrolled, set in App.jsx). A bar is only as wide
-   as the content column, and a blurred strip that narrow shows faint edges
-   even over the plain background, so at the top of a screen it stays clear. */
-.view-head, .insights-controls { background: transparent; transition: background .2s; }
-html.scrolled .view-head, html.scrolled .insights-controls {
+/* Sticky bars frost what scrolls under them instead of hiding it, once
+   something has (html.scrolled, set in App.jsx); at the top of a screen
+   there's nothing to frost and they stay clear. The frost is a layer behind
+   the bar rather than the bar itself, because the bar is only as wide as
+   the content column and a strip that narrow shows as a box: the layer runs
+   out to the screen edge on the left (the column's gutter) and off it on the
+   right (clipped by .app), and fades out at the bottom instead of ending on
+   a line. */
+.view-head::before, .insights-controls::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  top: 0; bottom: -12px; left: calc(-1 * var(--gutter, 16px)); right: -100vw;
   background: color-mix(in srgb, var(--bg) 35%, transparent);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  opacity: 0; transition: opacity .2s;
 }
+/* Starts at the top of the screen, under the header's own layer, so the
+   header and the controls read as one continuous frost with no seam. */
+.insights-controls::before { top: calc(-1 * var(--head-h, 62px)); }
+html.scrolled .view-head::before, html.scrolled .insights-controls::before { opacity: 1; }
 /* A sheet sits inside .modal-backdrop, which already frosts the page. A
    backdrop filter on the sheet itself can't see past that overlay, and in
    Chrome it punches a sharp hole through the overlay's blur instead, so the
