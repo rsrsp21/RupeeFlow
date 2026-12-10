@@ -170,6 +170,15 @@ export function isNotPayment(raw) {
   return NOT_A_PAYMENT.some((re) => re.test(text));
 }
 
+// A shared OTP or failed payment still belongs in the local SMS reader,
+// where it can be skipped before any message is sent for AI suggestions.
+export function isSharedBankSms(text) {
+  return splitMessages(text).some((message) =>
+    parseSms(message) || /\b(?:otp|one[- ]time password)\b/i.test(message)
+    || (isNotPayment(message) && /(?:₹|\b(?:rs|inr|rupees|card|bank|upi|a\/c|acct|account)\b)/i.test(message))
+    || /\b(?:a\/?c|acct|account|card)\s*[x*]+\d{2,}/i.test(message));
+}
+
 /**
  * What may leave the device when the AI is asked to help: the message with
  * account and card digits, balances, limits, phone numbers and reference
@@ -178,6 +187,7 @@ export function isNotPayment(raw) {
  */
 export function redactSms(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim()
+    .replace(/\b(a\/?c|acct|account|card)[x*]+\d+/gi, '$1 XXXX')
     .replace(/((?:avl|avbl|available|a\/c|acct|total|current|clear|closing)\.?\s*)?(?:bal(?:ance)?|limit|lmt)\b[^0-9₹]{0,20}(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?/gi, '[balance hidden]')
     .replace(/\b((?:a\/?c|acct|account|card)\b(?:\s*(?:no|number)\.?)?(?:\s*ending(?:\s*(?:with|in))?)?[\s:]*)[x*#.]*\s*\d{3,19}\b/gi, '$1XXXX')
     .replace(/\b(?:ref(?:erence)?(?:\s*(?:no|number))?|utr|txn\s*id)[\s.:#-]*[a-z0-9-]*\d[a-z0-9-]*/gi, '[reference hidden]')

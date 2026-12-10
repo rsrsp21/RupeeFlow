@@ -13,7 +13,7 @@ import TxModal from './modals/TxModal';
 import VoiceModal from './modals/VoiceModal';
 import PromptModal from './modals/PromptModal';
 import ImportSmsModal from './modals/ImportSmsModal';
-import { parseSms } from '@/lib/smsParse.mjs';
+import { isSharedBankSms } from '@/lib/smsParse.mjs';
 import BudgetModal from './modals/BudgetModal';
 import ExportModal from './modals/ExportModal';
 import AddAccountModal from './modals/AddAccountModal';
@@ -222,7 +222,7 @@ export default function App({ children }) {
       if (payload.image) scanReceipt(payload.image);
       // A bank SMS shared from the Messages app goes to the SMS importer,
       // which reads amounts on the device; anything else is quick-add text.
-      else if (parseSms(payload.text)) { setShareText(payload.text); setSmsOpen(true); }
+      else if (isSharedBankSms(payload.text)) { setShareText(payload.text); setSmsOpen(true); }
       else { setShareText(payload.text); setPromptOpen(true); }
     })();
     return () => { cancelled = true; };

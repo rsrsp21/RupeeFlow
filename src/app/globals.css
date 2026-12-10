@@ -1690,6 +1690,7 @@ body:has(.chat-sheet-wrap[open]) { overflow: hidden; }
     width: auto; max-width: none;
   }
   body:has(.fab-cluster.open, .modal-backdrop) .notify-nudge { visibility: hidden; }
+  .fab-cluster.open ~ .toast { bottom: calc(var(--dock-gap) + var(--dock-h) + 108px + env(safe-area-inset-bottom)); }
   input, select { font-size: 16px; }   /* prevent iOS Safari auto-zoom on focus */
   .view-head { flex-direction: column; align-items: stretch; gap: 12px; }
   /* the theme toggle's quick-access spot on Dashboard is superseded by

@@ -5,7 +5,7 @@
 // ledger the user trusts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSms, splitMessages, importId, matchAccount, findDate, cleanPayee, redactSms, isNotPayment } from '../src/lib/smsParse.mjs';
+import { parseSms, splitMessages, importId, matchAccount, findDate, cleanPayee, redactSms, isNotPayment, isSharedBankSms } from '../src/lib/smsParse.mjs';
 
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const local = (y, m, d) => new Date(y, m - 1, d, 12).getTime();
@@ -172,6 +172,15 @@ test('what goes to the AI has no account digits, balances or reference numbers',
   const shortIds = redactSms('Rs.100 debited from account 8721345 to Metro. Ref No: AX123456. UPI/P2M/987654/Metro');
   assert.doesNotMatch(shortIds, /8721345|AX123456|987654/);
   assert.match(shortIds, /Metro/);
+  assert.doesNotMatch(redactSms('SBI: ur A/cX1234 credited by Rs500'), /1234/);
+});
+
+test('Android shares route bank messages to local review, including messages to skip', () => {
+  assert.equal(isSharedBankSms('Rs 200 debited from A/cX1234 to Metro'), true);
+  assert.equal(isSharedBankSms('Your OTP for this transaction is 246810.'), true);
+  assert.equal(isSharedBankSms('Payment of INR 300 failed. Please try again.'), true);
+  assert.equal(isSharedBankSms('A/cX1234: Avl Bal Rs 12,500.'), true);
+  assert.equal(isSharedBankSms('Lunch 450 and auto home 120'), false);
 });
 
 test('isNotPayment flags OTPs and reminders but not real debits', () => {
