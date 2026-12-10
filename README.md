@@ -207,6 +207,14 @@ to the project ID, or leave it blank to use `project_id` from that JSON file.
 Set `GOOGLE_CLOUD_LOCATION` to the Vertex AI location, or leave it blank to use
 `global`. `GEMINI_MODEL` continues to select the model for either provider.
 
+Newer Flash models "think" before every answer, which adds seconds to each call,
+and features like chat entry make several calls in a row. So the app dials it
+down: off for `gemini-2.5-flash`, and the `low` level for `gemini-3` and later.
+If a model rejects that setting, the app retries without it and leaves the
+model at its default from then on, so a wrong guess costs one extra call rather
+than breaking AI features. Override it with `GEMINI_THINKING_LEVEL` (3-series
+models) or `GEMINI_THINKING_BUDGET` (2.5; `-1` lets the model decide).
+
 Keep all of these values in server-side environment configuration (for example
 the deployment's server environment or local `.env`), never in `NEXT_PUBLIC_*`
 variables. See `.env.example` for the variable list.

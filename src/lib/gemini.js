@@ -40,9 +40,17 @@ function vertexCredentials() {
   return credentials;
 }
 
-async function vertexAccessToken(credentials) {
-  if (cachedVertexToken && Date.now() < vertexTokenExpiresAt) return cachedVertexToken;
+// Requests that arrive together on a fresh server share one token fetch
+// instead of each signing and round-tripping to Google on their own.
+let pendingVertexToken = null;
 
+function vertexAccessToken(credentials) {
+  if (cachedVertexToken && Date.now() < vertexTokenExpiresAt) return Promise.resolve(cachedVertexToken);
+  pendingVertexToken ||= fetchVertexToken(credentials).finally(() => { pendingVertexToken = null; });
+  return pendingVertexToken;
+}
+
+async function fetchVertexToken(credentials) {
   const tokenUrl = 'https://oauth2.googleapis.com/token';
   const issuedAt = Math.floor(Date.now() / 1000);
   const assertionHeader = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
@@ -99,10 +107,36 @@ async function geminiRequestUrl(model) {
   };
 }
 
+// Flash models since 2.5 think before answering, and the 3-series ones think
+// hard by default, which adds seconds to every call — and some features
+// chain three calls. The jobs here (parsing a sentence, picking a category,
+// a short reply) don't need much of it, so it's dialled down by default:
+// off for 2.5 Flash (a token budget of 0), the "low" level for 3-series and
+// later, which are tuned by level rather than budget. 2.5 Pro can't turn it
+// off and older models have none, so they get no setting.
+// GEMINI_THINKING_LEVEL or GEMINI_THINKING_BUDGET (-1 lets the model decide)
+// override the default.
+function thinkingConfig(model) {
+  const level = process.env.GEMINI_THINKING_LEVEL?.trim();
+  if (level) return { thinkingLevel: level };
+  const budget = process.env.GEMINI_THINKING_BUDGET?.trim();
+  if (budget) return { thinkingBudget: Number(budget) };
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  const major = Number(/^gemini-(\d+)/.exec(model)?.[1]);
+  if (major >= 3) return { thinkingLevel: 'low' };
+  return null;
+}
+
+// Models a thinking setting was rejected for. A model that doesn't accept
+// the one we picked answers 400; rather than break every AI feature, that
+// call is retried without it and the model is left at its own default from
+// then on.
+const thinkingRejected = new Set();
+
 async function gemini(parts, { asJson = true, temperature = 0.2 } = {}) {
   const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
   const { url, headers } = await geminiRequestUrl(model);
-  const res = await fetch(
+  const send = (thinking) => fetch(
     url,
     {
       method: 'POST',
@@ -112,9 +146,19 @@ async function gemini(parts, { asJson = true, temperature = 0.2 } = {}) {
         generationConfig: {
           temperature,
           ...(asJson ? { responseMimeType: 'application/json' } : {}),
+          ...(thinking ? { thinkingConfig: thinking } : {}),
         },
       }),
     });
+  const thinking = thinkingRejected.has(model) ? null : thinkingConfig(model);
+  let res = await send(thinking);
+  if (thinking && res.status === 400) {
+    const detail = await res.clone().text().catch(() => '');
+    if (/thinking/i.test(detail)) {
+      thinkingRejected.add(model);
+      res = await send(null);
+    }
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`Gemini API ${res.status}: ${detail.slice(0, 300)}`);
