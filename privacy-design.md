@@ -7,7 +7,7 @@ still open. Update it if any of this changes.
 ## The promise
 
 *"Nobody but you can read your entries. We store only data we can't open,
-and the AI keeps nothing."*
+and the AI provider doesn't train on any of it."*
 
 The threat this is built against is the server side: whoever runs the app,
 whoever gets the database, whoever reads the logs. The user's own device is
@@ -87,11 +87,18 @@ WhatsApp Web. The two-minute window and single use limit it.
 AI routes are stateless: they get what one feature needs, call Gemini, and
 return. Nothing is written to the database and nothing is logged.
 
+Gemini runs on a **paid plan**, under which Google doesn't use prompts to
+train its models. Google may still hold a request briefly to detect abuse,
+so the promise is "we store nothing, and it isn't trained on" — never
+"nothing exists anywhere". On the free tier Google may use prompts to
+improve its products; switching to it would break the promise.
+
 **Ask** sends only the question (plus the user's category names) to have a
 query written. The query runs **on the device**, in a throwaway in-memory
-SQLite (sql.js, loaded on first use) holding only that user's entries. Only
-the result rows go back to be put into words. Balance-type questions use the
-on-device summary instead.
+SQLite (sql.js, loaded on first use) holding only that user's entries. To
+write the answer, Gemini receives a financial summary and any query results.
+For entry capture, the chat also supplies recent notes and account, category,
+holding and group names to match what the user typed.
 
 Other features send the summary they always did (totals, item names, account
 names) for that request only.

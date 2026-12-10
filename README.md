@@ -60,7 +60,7 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 
 **Ask, the assistant**
 - A chat sheet reachable from every Insights tab, with **voice both ways**: speak your question, and have any answer read aloud.
-- **Answers questions about anything in your ledger**, not only what was pre-aggregated: "what did chicken cost in August?", "which shop do I spend most at on weekends?". Only the question goes to the AI, which writes a read-only SQL query; the query is checked against a strict allowlist and **runs on your device**, in a throwaway in-memory SQLite (sql.js) holding your own entries (`src/lib/askSql.js`, `src/lib/client/localSql.js`). Only the result rows go back to be put into words. Item questions match the item itself, not every dish that merely contains the word.
+- **Answers questions about your ledger**, including “what did chicken cost in August?” and “which shop do I spend most at on weekends?”. Gemini uses the question and category names to plan a read-only query. The app validates it and **runs it on your device** in a temporary SQLite database (`src/lib/askSql.js`, `src/lib/client/localSql.js`). Gemini receives a financial summary and any query results to write its answer.
 - **Records entries from the chat**: "add 200 for coffee" becomes a ledger entry, and the assistant asks only for what's missing (date, account) instead of guessing.
 
 **Savings, investments, and a real balance sheet**
@@ -123,7 +123,9 @@ stores only blobs it has no key for.
 - **AI without storing anything.** AI features run on the server only for the
   length of the request, get only what that feature needs, and nothing is
   written to the database or logged. Ask sends the question, not the ledger
-  (see above).
+  (see above). Run Gemini on a paid plan (paid API key or Vertex AI): on the
+  free tier Google may use what's sent to improve its products, which would
+  break this promise.
 - **Notifications and the widget are written on the phone.** The server only
   says which daily slot fired; the service worker writes the message from the
   device's own copy, so amounts never pass through the server.
@@ -139,7 +141,7 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 | Framework | [Next.js](https://nextjs.org) 15 (App Router); frontend and API routes in one deploy |
 | UI | React 19, [Framer Motion](https://www.framer.com/motion/), [Lucide](https://lucide.dev) icons, hand-written CSS (no UI kit) |
 | Database | [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) over its HTTP API, no driver needed, works from any host |
-| AI | [Google Gemini](https://ai.google.dev) (free tier) for speech/text parsing, receipt OCR, insights, coaching, the Ask assistant, and category icons |
+| AI | [Google Gemini](https://ai.google.dev) (paid plan, so prompts aren't used for training) for speech/text parsing, receipt OCR, insights, coaching, the Ask assistant, and category icons |
 | Auth & encryption | Device-side PBKDF2 + HKDF + AES-GCM (Web Crypto), stateless HS256 JWTs, zero crypto dependencies |
 | Offline | IndexedDB outbox of encrypted records, incremental last-write-wins sync |
 | Push | Web Push (VAPID) via `web-push`, sent from a cron route hit by an external scheduler |

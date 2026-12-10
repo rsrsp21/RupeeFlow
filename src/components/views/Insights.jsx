@@ -20,6 +20,7 @@ import {
 } from '@/lib/analytics.mjs';
 import { normalizeNote } from '@/lib/noteMatch';
 import { applyParsedTransactions } from '@/lib/client/applyParsed';
+import { backdropMotion, panelMotion } from '../modals/TxModal';
 import {
   listen, stopListening, speak, stopSpeaking, pickVoice, onVoicesReady,
   speechInSupported, speechOutSupported,
@@ -43,6 +44,10 @@ const CHIPS = [
   ['Cut back', 'Which expenses look unnecessary?'],
   ['Can I save?', 'How much can I realistically save?'],
 ];
+
+function showChatDialog(dialog) {
+  if (dialog && !dialog.open) dialog.showModal();
+}
 
 export default function Insights() {
   const store = useStore();
@@ -924,12 +929,14 @@ export default function Insights() {
           {/* ── chat: a sheet over the screen, reachable from every tab,
               because "ask a question" is the thing people come back for and
               it should not be buried at the bottom of one of them. ── */}
+          <AnimatePresence>
           {chatOpen && (
-          <div className="chat-sheet-wrap" onClick={(e) => { if (e.target === e.currentTarget) setChatOpen(false); }}>
-          <motion.div className="chat-sheet" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2 }}>
+          <motion.dialog key="chat" ref={showChatDialog} aria-labelledby="ask-heading" className="chat-sheet-wrap" {...backdropMotion}
+            onCancel={(e) => { e.preventDefault(); setChatOpen(false); }}
+            onClick={(e) => { if (e.target === e.currentTarget) setChatOpen(false); }}>
+          <motion.div className="chat-sheet" {...panelMotion}>
             <div className="card-head">
-              <h3><Sparkles size={13} style={{ verticalAlign: '-2px' }} /> Ask anything</h3>
+              <h3 id="ask-heading"><Sparkles size={16} aria-hidden="true" /> Ask AI</h3>
               {chat.length > 0 && (
                 <button className="btn ghost sm" onClick={restartChat} disabled={asking} title="Start a new conversation">
                   <RotateCcw size={13} /> Restart
@@ -971,9 +978,9 @@ export default function Insights() {
               </div>
             )}
             <form className="ask-row" onSubmit={(e) => { e.preventDefault(); const v = input.trim(); if (v) { ask(v); setInput(''); } }}>
-              <input placeholder={listening ? 'Listening…'
+              <input aria-label="Message to Ask AI" placeholder={listening ? 'Listening…'
                 : pendingEntry ? 'Your answer…'
-                : 'Ask, or say what you spent…'}
+                : 'Ask or log a payment…'}
                 value={input} onChange={(e) => setInput(e.target.value)} />
               {speechInSupported() && (
                 <button type="button" className={`btn ghost mic-btn ${listening ? 'on' : ''}`}
@@ -982,10 +989,10 @@ export default function Insights() {
                   {listening ? <MicOff size={15} /> : <Mic size={15} />}
                 </button>
               )}
-              <button className="btn primary" type="submit" disabled={asking}><Send size={15} /></button>
+              <button className="btn primary" type="submit" aria-label="Send message" disabled={asking || !input.trim()}><Send size={15} /></button>
             </form>
             <p className="ask-privacy">
-              Only your question goes to the AI. Your ledger stays on this device, and nothing is kept.
+              Gemini uses your message and financial details to respond. <a href="/privacy">See what’s shared</a>
             </p>
             <div className="chips">
               {CHIPS.map(([label, q]) => (
@@ -993,8 +1000,9 @@ export default function Insights() {
               ))}
             </div>
           </motion.div>
-          </div>
+          </motion.dialog>
           )}
+          </AnimatePresence>
         </>
       )}
     </section>

@@ -178,7 +178,9 @@ export default function AuthView({ onClose }) {
             {isRegister && (
               <p className="auth-note">
                 <ShieldCheck size={12} style={{ verticalAlign: '-2px' }} /> End-to-end encrypted. Your password never leaves
-                this device, and nobody else can read your entries, including us.
+                this device, and nobody else can read your entries, including us. By creating an account you agree to
+                the <a href="/terms" target="_blank" rel="noreferrer">terms</a> and{' '}
+                <a href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>.
               </p>
             )}
             {mode === 'login' && (

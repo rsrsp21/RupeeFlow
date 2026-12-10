@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Plus, Mic, ScanLine, PenLine, Type, Wallet } from 'lucide-react';
+import { Plus, Mic, ScanLine, PenLine, Type, Wallet, MessageSquareText } from 'lucide-react';
 import { useStore } from '@/lib/client/store';
 import { rupees } from '@/lib/client/constants';
 import { readSharedPayload } from '@/lib/client/shareTarget';
@@ -12,6 +12,8 @@ import Landing from './Landing';
 import TxModal from './modals/TxModal';
 import VoiceModal from './modals/VoiceModal';
 import PromptModal from './modals/PromptModal';
+import ImportSmsModal from './modals/ImportSmsModal';
+import { parseSms } from '@/lib/smsParse.mjs';
 import BudgetModal from './modals/BudgetModal';
 import ExportModal from './modals/ExportModal';
 import AddAccountModal from './modals/AddAccountModal';
@@ -63,6 +65,7 @@ export default function App({ children }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [shareText, setShareText] = useState(null);
+  const [smsOpen, setSmsOpen] = useState(false);
   const [budgetModal, setBudgetModal] = useState(null);
   // A filter handed to Ledger by another screen — clicking a category in the
   // Insights breakdown opens the matching entries rather than making the user
@@ -172,7 +175,7 @@ export default function App({ children }) {
   // url (pushState with no url argument), so popping it changes nothing the
   // router cares about; it just tells us to close. The entry is wound back
   // when a sheet is dismissed through the UI instead, so it can't pile up.
-  const anyModal = Boolean(txModal || budgetModal || exportOpen || voiceOpen || promptOpen);
+  const anyModal = Boolean(txModal || budgetModal || exportOpen || voiceOpen || promptOpen || smsOpen);
   const pushedForModal = useRef(false);
   useEffect(() => {
     if (anyModal && !pushedForModal.current) {
@@ -195,7 +198,7 @@ export default function App({ children }) {
 
   function closeModals() {
     setTxModal(null); setBudgetModal(null); setExportOpen(false);
-    setVoiceOpen(false); setPromptOpen(false); setShareText(null); setFabOpen(false);
+    setVoiceOpen(false); setPromptOpen(false); setSmsOpen(false); setShareText(null); setFabOpen(false);
   }
 
   // close the FAB cluster on outside tap
@@ -217,6 +220,9 @@ export default function App({ children }) {
       const payload = await readSharedPayload();
       if (cancelled || !payload) return;
       if (payload.image) scanReceipt(payload.image);
+      // A bank SMS shared from the Messages app goes to the SMS importer,
+      // which reads amounts on the device; anything else is quick-add text.
+      else if (parseSms(payload.text)) { setShareText(payload.text); setSmsOpen(true); }
       else { setShareText(payload.text); setPromptOpen(true); }
     })();
     return () => { cancelled = true; };
@@ -283,6 +289,7 @@ export default function App({ children }) {
     // Guarded because this is passed straight to onClick in places, which
     // hands it a click event as the first argument — that rendered as
     // "[object Object]" in the export dialog's scope line.
+    openSmsImport: () => setSmsOpen(true),
     openExport: (acct) => { setExportAccount(typeof acct === 'string' ? acct : ''); setExportOpen(true); },
     entryDate, setEntryDate, entryAccount, setEntryAccount,
     ledgerFilter, setLedgerFilter,
@@ -296,6 +303,7 @@ export default function App({ children }) {
     { key: 'voice', Icon: Mic, label: 'Speak', title: 'Speak an expense', onClick: () => { setFabOpen(false); setVoiceOpen(true); } },
     { key: 'scan', Icon: ScanLine, label: 'Scan', title: 'Scan a receipt', onClick: () => { setFabOpen(false); fileRef.current?.click(); } },
     { key: 'prompt', Icon: Type, label: 'Type', title: 'Add by typing a sentence', onClick: () => { setFabOpen(false); setPromptOpen(true); } },
+    { key: 'sms', Icon: MessageSquareText, label: 'SMS', title: 'Import bank SMS', onClick: () => { setFabOpen(false); setSmsOpen(true); } },
     { key: 'manual', Icon: PenLine, label: 'Manual', title: 'Add entry manually', onClick: () => { setFabOpen(false); openTx(); } },
   ];
 
@@ -367,6 +375,9 @@ export default function App({ children }) {
           {voiceOpen && <VoiceModal key="voice" onClose={() => setVoiceOpen(false)} />}
           {promptOpen && (
             <PromptModal key="prompt" initialText={shareText} onClose={() => { setPromptOpen(false); setShareText(null); }} />
+          )}
+          {smsOpen && (
+            <ImportSmsModal key="sms" initialText={shareText || ''} onClose={() => { setSmsOpen(false); setShareText(null); }} />
           )}
           {budgetModal && <BudgetModal key="budget" category={budgetModal.category} onClose={() => setBudgetModal(null)} />}
           {exportOpen && <ExportModal key="export" initialAccount={exportAccount} onClose={() => setExportOpen(false)} />}

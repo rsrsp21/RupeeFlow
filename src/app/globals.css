@@ -308,12 +308,10 @@ select {
 .landing-privacy-item > svg { flex-shrink: 0; margin-top: 2px; color: var(--accent-text); }
 .landing-privacy-item h3 { font-size: .9rem; margin: 0 0 5px; }
 .landing-privacy-item p { font-size: .8rem; color: var(--muted); line-height: 1.55; margin: 0; }
-.landing-privacy-facts {
-  display: grid; gap: 8px; max-width: 720px; margin: 22px auto 0; text-align: center;
-  font-size: .82rem; color: var(--muted); line-height: 1.55;
+.landing-privacy-more { max-width: 860px; margin: 18px auto 0; font-size: .8rem; color: var(--muted); text-align: center; }
+@media (max-width: 640px) {
+  .landing-privacy-head, .landing-privacy-more { text-align: start; }
 }
-.landing-privacy-facts p { margin: 0; }
-.landing-privacy-facts b { color: var(--text); font-weight: 600; }
 .landing-features {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px;
   padding: 20px clamp(20px, 6vw, 64px) 90px; max-width: 1100px; margin: 0 auto;
@@ -353,6 +351,27 @@ select {
   .landing-nav { padding: 14px 18px; }
   .landing-features { padding: 16px 18px 60px; }
 }
+
+/* ── privacy policy & terms ── */
+.legal { min-height: 100dvh; }
+.legal-nav {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px clamp(20px, 6vw, 64px); border-bottom: 1px solid var(--line);
+}
+.legal-nav a { color: var(--text); text-decoration: none; }
+.legal-nav nav { display: flex; gap: 18px; font-size: .84rem; }
+.legal-nav nav a { color: var(--muted); }
+.legal-nav nav a:hover { color: var(--text); }
+.legal-body { max-width: 720px; margin: 0 auto; padding: 40px 22px 80px; line-height: 1.65; font-size: .92rem; }
+.legal-body h1 { font-size: clamp(1.6rem, 3.4vw, 2.1rem); margin: 0 0 6px; }
+.legal-body h2 { font-size: 1.05rem; margin: 30px 0 8px; }
+.legal-body p, .legal-body li { color: var(--muted); }
+.legal-body b { color: var(--text); font-weight: 600; }
+.legal-body ul { padding-left: 20px; display: grid; gap: 6px; margin: 8px 0; }
+.legal-body a, .landing-footer a, .landing-privacy-more a, .auth-note a { color: var(--accent-text); }
+.legal-date { font-size: .8rem; margin: 0 0 24px; }
+.legal-lead { font-size: 1rem; color: var(--text) !important; }
+.legal-contact { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); }
 
 /* ── shell ── */
 /* overflow-x: clip lets the pinned header frost run off the right edge of
@@ -623,7 +642,7 @@ select {
 .bubble.me { align-self: flex-end; background: var(--text); color: var(--bg); border-bottom-right-radius: 4px; }
 .bubble.ai { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; white-space: pre-wrap; }
 .ask-row { display: flex; gap: 8px; }
-.ask-row input { flex: 1; }
+.ask-row input { flex: 1; min-width: 0; }
 .ask-row .btn { width: auto; }
 .ask-privacy { font-size: .7rem; color: var(--muted); margin: 6px 2px 0; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
@@ -701,7 +720,32 @@ select {
 .confirm-modal { width: min(340px, 100%); }
 .confirm-modal h3 { font-size: .98rem; margin-bottom: 8px; }
 .confirm-modal p { margin-bottom: 18px; line-height: 1.5; }
-.modal-head h3 { font-size: .95rem; }
+.modal-head h3 { font-size: .95rem; display: flex; align-items: center; gap: 6px; }
+/* ── bank SMS import ── */
+.sms-modal { width: min(480px, 100%); }
+.sms-back { margin-right: 2px; }
+.sms-privacy {
+  display: flex; gap: 6px; align-items: flex-start; margin-top: 10px;
+  font-size: .72rem; line-height: 1.5; color: var(--muted);
+}
+.sms-privacy svg { flex-shrink: 0; margin-top: 2px; color: var(--accent-text); }
+.sms-note { font-size: .76rem; color: var(--muted); background: var(--surface-2); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 10px; }
+.sms-list { display: grid; gap: 8px; }
+.sms-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.sms-row.off { opacity: .55; }
+.sms-row input[type="checkbox"] { margin-top: 6px; width: 16px; height: 16px; accent-color: var(--accent); }
+.sms-main { display: grid; gap: 5px; min-width: 0; }
+.sms-note-input { font-size: .84rem; font-weight: 600; padding: 4px 6px; margin-left: -6px; background: transparent; border-color: transparent; }
+.sms-note-input:focus { background: var(--surface); border-color: var(--line-strong); }
+.sms-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .7rem; color: var(--muted); }
+.sms-tag { padding: 0 6px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line); }
+.sms-cat { font-size: .74rem; padding: 4px 8px; width: auto; max-width: 100%; justify-self: start; }
+.sms-amt { font-size: .88rem; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 4px; white-space: nowrap; }
+.sms-amt.expense { color: var(--red); } .sms-amt.income { color: var(--green); }
+.sms-selects { display: flex; flex-wrap: wrap; gap: 6px; }
 .modal form { display: flex; flex-direction: column; gap: 11px; }
 .form-row { display: flex; gap: 8px; }
 .form-row > * { flex: 1; min-width: 0; }
@@ -1227,11 +1271,21 @@ select {
 }
 /* Respect a user who has asked for less movement. */
 @media (prefers-reduced-motion: reduce) { .chat-fab::after { animation: none; } }
+/* Same frosted overlay and floating glass panel as every other dialog. On a
+   phone it floats just above the bottom edge, where the thumb and keyboard
+   are; on wider screens it sits in the middle like the rest. */
 .chat-sheet-wrap {
   position: fixed; inset: 0; z-index: 60; display: flex;
+  margin: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  border: 0; color: var(--text); background: transparent;
   align-items: flex-end; justify-content: center;
-  background: rgb(0 0 0 / .45); padding: 0;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
 }
+.chat-sheet-wrap::backdrop {
+  background: rgb(0 0 0 / .32); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.ask-privacy a { color: var(--accent-text); }
+body:has(.chat-sheet-wrap[open]) { overflow: hidden; }
 /* Restart belongs beside Close, not adrift next to the title — they are both
    "leave this conversation" controls. */
 /* One scrolling row instead of a wrapped block — the chips are a prompt,
@@ -1264,16 +1318,14 @@ select {
 @keyframes mic-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 
 .chat-sheet .card-head { gap: 6px; }
-.chat-sheet .card-head h3 { flex: 1; }
+.chat-sheet .card-head h3 { flex: 1; display: flex; align-items: center; gap: 7px; }
 .chat-sheet .card-head .btn.ghost.sm { margin-left: auto; }
 .chat-sheet {
-  width: 100%; max-width: 620px; max-height: 86vh; overflow-y: auto;
-  background: var(--surface); border-radius: 16px 16px 0 0;
-  padding: 16px; border: 1px solid var(--line); border-bottom: 0;
+  width: 100%; max-width: 620px; max-height: 84dvh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 20px; padding: 16px;
 }
 @media (min-width: 700px) {
   .chat-sheet-wrap { align-items: center; padding: 24px; }
-  .chat-sheet { border-radius: 16px; border-bottom: 1px solid var(--line); }
 }
 
 
@@ -1605,7 +1657,7 @@ select {
      capture buttons grows from the thumb's side. */
   .fab-minis {
     flex-direction: row; left: auto; right: 0; bottom: calc(var(--dock-h) + 12px);
-    border-radius: 22px; padding: 10px; gap: 10px;
+    border-radius: 22px; padding: 10px; gap: 6px;
     background: transparent; border: 1px solid transparent; box-shadow: none;
     transition: background .15s, border-color .15s, box-shadow .15s;
   }
@@ -1618,7 +1670,9 @@ select {
   }
   /* Mini buttons (and the pill itself) get a little bigger on mobile; the +
      that opens them stays exactly as-is per the ask. */
-  .fab.mini { border: none; box-shadow: none; width: 64px; min-height: 60px; }
+  /* Five capture buttons share the screen width less the page gutters, the
+     pill's padding and the gaps, so the row never runs off a small phone. */
+  .fab.mini { border: none; box-shadow: none; width: clamp(46px, calc((100vw - 76px) / 5), 64px); min-height: 60px; }
   .fab.mini svg { width: 21px; height: 21px; }
   .fab-label { font-size: .65rem; }
   /* Top-centre on a phone: the bottom is already crowded by the tab bar and
@@ -1635,6 +1689,7 @@ select {
     bottom: calc(var(--dock-gap) + var(--dock-h) + 12px + env(safe-area-inset-bottom)); right: 12px; left: 12px;
     width: auto; max-width: none;
   }
+  body:has(.fab-cluster.open, .modal-backdrop) .notify-nudge { visibility: hidden; }
   input, select { font-size: 16px; }   /* prevent iOS Safari auto-zoom on focus */
   .view-head { flex-direction: column; align-items: stretch; gap: 12px; }
   /* the theme toggle's quick-access spot on Dashboard is superseded by

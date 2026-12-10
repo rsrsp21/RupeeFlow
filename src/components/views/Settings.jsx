@@ -2,7 +2,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 // aliased — this module's own default export is already named Settings
-import { Download, Upload, LogOut, RefreshCw, Trash2, Pencil, Check, X, Bell, Smartphone, Settings as SettingsIcon, AlertTriangle, ShieldCheck, QrCode, KeyRound } from 'lucide-react';
+import { Download, Upload, MessageSquareText, LogOut, RefreshCw, Trash2, Pencil, Check, X, Bell, Smartphone, Settings as SettingsIcon, AlertTriangle, ShieldCheck, QrCode, KeyRound } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useStore } from '@/lib/client/store';
 import { TAGLINE } from '@/lib/client/constants';
@@ -19,7 +19,7 @@ import { RecoveryCodeStep } from '../AuthView';
 
 export default function Settings() {
   const store = useStore();
-  const { openExport } = useUI();
+  const { openExport, openSmsImport } = useUI();
   const [dark, setDark] = useState(true);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   useEffect(() => { setDark(document.documentElement.dataset.theme === 'dark'); }, []);
@@ -55,7 +55,7 @@ export default function Settings() {
 
       <div className="card">
         <div className="card-head">
-          <h3>Export &amp; backup</h3>
+          <h3>Import, export &amp; backup</h3>
         </div>
         <p className="muted small" style={{ marginBottom: 12 }}>
           {counts} entries available. Choose format, timeline, filters and columns in the export builder.
@@ -63,6 +63,7 @@ export default function Settings() {
         <div className="acct-add" style={{ marginTop: 0 }}>
           <button className="btn ghost" onClick={() => openExport()}><Download size={14} /> Open export builder</button>
           <RestoreButton />
+          <button className="btn ghost" onClick={() => openSmsImport()}><MessageSquareText size={14} /> Import bank SMS</button>
         </div>
       </div>
 
@@ -151,8 +152,9 @@ function PrivacyCard() {
       <div className="card-head"><h3><ShieldCheck size={13} style={{ verticalAlign: '-2px' }} /> Privacy &amp; devices</h3></div>
       <p className="muted small" style={{ marginBottom: 12 }}>
         Your entries are encrypted on this device before they sync. The server stores only scrambled data it
-        can&apos;t read, and the key never leaves your devices. AI features send only what a question needs, and
-        nothing is kept.
+        can&apos;t read, and the key never leaves your devices. AI features send only what a request needs. We
+        store none of it, and our AI provider (Google Gemini, paid plan) doesn&apos;t train on it.{' '}
+        <a href="/privacy" target="_blank" rel="noreferrer">Privacy policy</a> · <a href="/terms" target="_blank" rel="noreferrer">Terms</a>
       </p>
       <div className="acct-add" style={{ marginTop: 0 }}>
         <button className="btn ghost" onClick={() => setLinking(true)}><QrCode size={14} /> Link a device</button>

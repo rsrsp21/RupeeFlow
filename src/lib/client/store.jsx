@@ -254,10 +254,11 @@ export function StoreProvider({ children }) {
     const blob = await encryptRecord(keyRef.current, uidRef.current, kind, id, value);
     await idbPut('outbox', { id: `${kind}:${id}`, kind, rid: id, blob, updated_at: updatedAt, rev });
     syncSoon();
-    try {
-      const reg = await navigator.serviceWorker?.ready;
-      await reg?.sync?.register('sync-outbox');
-    } catch {}
+    // Not awaited: serviceWorker.ready never settles on a device where the
+    // worker didn't register, and every save would hang behind it.
+    navigator.serviceWorker?.ready
+      .then((reg) => reg?.sync?.register('sync-outbox'))
+      .catch(() => {});
   }, [syncSoon]);
 
   // Save locally (instant UI + offline queue), then sync.

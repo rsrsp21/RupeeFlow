@@ -3,7 +3,7 @@
 // highlights, with sign-in/sign-up opening as a modal rather than a section.
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Mic, ScanLine, Sparkles, Target, WifiOff, ShieldCheck, ArrowRight, Lock, EyeOff, Smartphone, QrCode } from 'lucide-react';
+import { Mic, ScanLine, Sparkles, Target, WifiOff, ShieldCheck, ArrowRight, Lock, EyeOff, Smartphone, QrCode, Eye, KeyRound } from 'lucide-react';
 import { TAGLINE } from '@/lib/client/constants';
 import { backdropMotion, panelMotion } from './modals/TxModal';
 import AuthView from './AuthView';
@@ -23,10 +23,12 @@ const FEATURES = [
 // plainly, with the trade-off included — a promise with no cost reads as
 // marketing, and the cost is the proof.
 const PRIVACY = [
-  { Icon: Lock, title: 'Locked on your phone', body: 'Every entry is encrypted on your device, with a key made from your password, before it syncs. What reaches our server is scrambled.' },
-  { Icon: EyeOff, title: 'We can’t read it. Nobody can.', body: 'Not our team, not a database leak. We never hold the key, and your password never even reaches us.' },
-  { Icon: Sparkles, title: 'AI that forgets', body: 'When you ask a question, the AI gets the question, not your ledger. The answer is worked out on your phone, and nothing is kept.' },
-  { Icon: Smartphone, title: 'No bank login, no SMS reading', body: 'You add what you spend, nothing is scraped, and nothing is ever sold or shared.' },
+  { Icon: Lock, title: 'Encrypted before sync', body: 'Your device locks each entry before sending it to RupeeFlow. Only a device you’ve signed in on can open the synced copy.' },
+  { Icon: EyeOff, title: 'Your password stays with you', body: 'Your device proves you know your password without sending it to us. We can’t use the stored login details to read your ledger.' },
+  { Icon: Sparkles, title: 'AI is your choice', body: 'When you use Ask AI, Google receives your message and details used to answer it, such as spending totals. Other AI tools use the receipt, message or summary you choose to work with.' },
+  { Icon: Smartphone, title: 'You choose which texts to import', body: 'Paste or share a bank message, then review the entry before adding it. RupeeFlow never connects to your bank or reads your inbox.' },
+  { Icon: Eye, title: 'What’s visible during sync', body: 'We can see your sign-in email and which records changed when. Amounts, payees and notes stay encrypted in the synced copy.' },
+  { Icon: KeyRound, title: 'Save your recovery code', body: 'Keep the code from sign-up somewhere safe. If you forget your password and lose the code, we can’t recover your ledger for you.' },
 ];
 
 const PREVIEW_BARS = [38, 62, 45, 80, 55, 96, 70];
@@ -87,11 +89,9 @@ export default function Landing() {
 
       <section className="landing-privacy">
         <div className="landing-privacy-head">
-          <span className="landing-feature-ico"><ShieldCheck size={18} strokeWidth={1.8} /></span>
           <h2>Your money is your business. Not ours.</h2>
           <p>
-            RupeeFlow is end-to-end encrypted. Your amounts, notes, accounts and budgets are readable only on
-            your own devices, so there’s nothing on our side to leak, sell or snoop on.
+            Your ledger syncs with end-to-end encryption. Here’s what stays private, what you share when you use AI, and how to keep access to your entries.
           </p>
         </div>
         <div className="landing-privacy-grid">
@@ -104,10 +104,9 @@ export default function Landing() {
             </motion.div>
           ))}
         </div>
-        <div className="landing-privacy-facts">
-          <p><b>What we can see:</b> your email address, and when your devices sync. Not a single amount, note or category.</p>
-          <p><b>The honest catch:</b> forget your password and lose your recovery code, and no one can get your data back, including us. That’s how you know we never had it.</p>
-        </div>
+        <p className="landing-privacy-more">
+          <a href="/privacy">Read the full privacy policy</a>
+        </p>
       </section>
 
       <section className="landing-features">
@@ -128,7 +127,10 @@ export default function Landing() {
           <span>RupeeFlow</span>
         </div>
         <p>{TAGLINE} · End-to-end encrypted</p>
-        <p className="muted small">© {new Date().getFullYear()} RupeeFlow · Created by Sri Ram Sai Pavan Relangi</p>
+        <p className="muted small">
+          © {new Date().getFullYear()} RupeeFlow · Created by Sri Ram Sai Pavan Relangi ·{' '}
+          <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+        </p>
       </footer>
 
       <AnimatePresence>

@@ -418,3 +418,19 @@ Question: "${question}"
 You can answer questions about balances, net worth, individual accounts, credit card dues, investment holdings and their gains, savings rate, spending, named groups/trips/events (their lifetime totals, in "groups"), and what specific items cost — including within a named month, via "items" and its by_month_rupees breakdown — all of that is in the data above, so use it rather than saying you cannot. Answer in under 100 words with specific numbers. **Bold** key ₹ figures, and use a short bullet list ("- ") if listing more than two items. If a holding's value is stale (valued_days_ago is large or null), say so rather than presenting it as current. Only if the data genuinely doesn't contain the answer, say so briefly.`,
   }], { asJson: false, temperature: 0.4 });
 }
+
+// The device identifies the payment. Gemini suggests its payee and category.
+export function readBankSms(messages, customCategories = [], history = [], clientToday = '') {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(clientToday) ? clientToday : new Date().toISOString().slice(0, 10);
+  const list = messages.map((m) => `[${m.i}] ${m.text}`).join('\n');
+  return gemini([{
+    text: `These are Indian bank, card and UPI SMS messages. Account numbers, balances and reference numbers have been removed. Today is ${today}.
+These payments have already been identified on the device. For each message suggest only a payee and category. Keep the message index unchanged.
+Return ONLY JSON: {"items":[{"i":number,"payee":string|null,"category":string|null}]}.
+"payee": who was paid or who paid, as a short readable name ("Swiggy", "Uber", "Ramesh Kumar"). Turn a UPI ID like "swiggy@icici" into "Swiggy". null if the message doesn't say.
+"category": ${categoryChoices(customCategories)} For income use "Salary" only for salary; otherwise null is fine. null when you can't tell.
+${historyHint(history)}
+Messages:
+${list}`,
+  }], { asJson: true, temperature: 0 });
+}
