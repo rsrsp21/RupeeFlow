@@ -2,9 +2,17 @@
    RupeeFlow design system — quiet, precise, enterprise-minimal.
    Neutral surfaces, hairline borders, one restrained accent.
    ═══════════════════════════════════════════════════════════════ */
+/* Glass: surfaces are translucent fills over a soft colour field
+   (body::before), frosted with --blur. --surface-solid is for the few places
+   a browser can't render translucency, like a native <option> list.
+   --glass-edge is the bright top rim that makes a pane read as glass rather
+   than a grey box. */
 :root {
-  --bg: #fafafa; --surface: #ffffff; --surface-2: #f4f4f5;
-  --text: #18181b; --muted: #71717a; --line: #e9e9eb; --line-strong: #dcdcdf;
+  --bg: #eef1f5; --surface: rgb(255 255 255 / .6); --surface-2: rgb(15 23 42 / .045);
+  --surface-solid: #ffffff;
+  --text: #18181b; --muted: #64646e; --line: rgb(15 23 42 / .08); --line-strong: rgb(15 23 42 / .14);
+  --glass-edge: rgb(255 255 255 / .85);
+  --blur: blur(18px) saturate(170%);
   --accent: #0d9488; --accent-soft: #0d948814; --accent-text: #0f766e;
   --red: #dc2626; --red-soft: #dc262612;
   --green: #059669; --green-soft: #05966912;
@@ -18,8 +26,10 @@
   --stack: 14px;
 }
 [data-theme="dark"] {
-  --bg: #0a0a0b; --surface: #131315; --surface-2: #1a1a1d;
-  --text: #ededef; --muted: #83838c; --line: #232327; --line-strong: #2e2e33;
+  --bg: #08090b; --surface: rgb(28 28 34 / .55); --surface-2: rgb(255 255 255 / .06);
+  --surface-solid: #16161a;
+  --text: #ededef; --muted: #8b8b95; --line: rgb(255 255 255 / .08); --line-strong: rgb(255 255 255 / .13);
+  --glass-edge: rgb(255 255 255 / .1);
   --accent: #2dd4bf; --accent-soft: #2dd4bf14; --accent-text: #5eead4;
   --red: #f87171; --red-soft: #f8717114;
   --green: #34d399; --green-soft: #34d39914;
@@ -41,6 +51,22 @@ body {
      double-tap-to-zoom even on browsers that ignore the meta tag for it. */
   touch-action: manipulation;
 }
+/* The colour field every glass pane frosts. Fixed, so panes shift tint
+   slightly as they scroll over it, which is most of what sells the effect. */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(42% 36% at 12% 8%, rgb(45 212 191 / .3), transparent 70%),
+    radial-gradient(46% 40% at 92% 22%, rgb(99 102 241 / .22), transparent 70%),
+    radial-gradient(55% 45% at 55% 100%, rgb(56 189 248 / .24), transparent 70%);
+}
+[data-theme="dark"] body::before {
+  background:
+    radial-gradient(42% 36% at 12% 8%, rgb(45 212 191 / .16), transparent 70%),
+    radial-gradient(46% 40% at 92% 22%, rgb(99 102 241 / .16), transparent 70%),
+    radial-gradient(55% 45% at 55% 100%, rgb(56 189 248 / .1), transparent 70%);
+}
+option { background: var(--surface-solid); color: var(--text); }
 h1, h2, h3, h4, .hero-amount, .tx-amt, .nav-brand, .day-label {
   font-family: var(--font-display), var(--font-body), system-ui, sans-serif;
   letter-spacing: -.02em; font-weight: 600;
@@ -129,7 +155,7 @@ select {
 .link:hover { text-decoration: underline; }
 
 /* ── auth ── */
-.auth { display: grid; place-items: center; min-height: 100dvh; padding: 24px; background: var(--bg); }
+.auth { display: grid; place-items: center; min-height: 100dvh; padding: 24px; }
 /* Fixed width AND height so switching login <-> register never resizes the
    card. Registration is split into three steps (see AuthView) precisely so
    no state is taller than this box — nothing should ever actually scroll;
@@ -264,8 +290,10 @@ select {
 .app { display: flex; min-height: 100dvh; }
 .nav {
   width: 208px; padding: 16px 12px 20px; display: flex; flex-direction: column; gap: 2px;
-  border-right: 1px solid var(--line); position: sticky; top: 0; height: 100dvh;
-  background: var(--surface);
+  /* A floating glass panel inset from the window edge, not a full-height
+     strip, matching the floating bar it becomes on a phone. */
+  position: sticky; top: 12px; height: calc(100dvh - 24px); margin: 12px 0 12px 12px;
+  border-radius: 22px; flex-shrink: 0;
   transition: width .22s cubic-bezier(.22,1,.36,1), padding .22s ease;
 }
 .nav.collapsed { width: 62px; padding-left: 9px; padding-right: 9px; }
@@ -292,7 +320,6 @@ select {
 .nav-item:hover { background: var(--surface-2); color: var(--text); }
 .nav-item.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
 .nav-item.active svg { color: var(--accent); }
-.nav-fab-slot { display: none; } /* mobile-only gap the centered FAB floats over — see mobile block */
 .nav-spacer { flex: 1; }
 .sync-dot { display: flex; align-items: center; gap: 7px; padding: 8px 12px; font-size: .72rem; color: var(--muted); }
 .sync-dot span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: background .3s; }
@@ -545,12 +572,14 @@ select {
    can reflow from a vertical stack to a horizontal strip per breakpoint. */
 .fab-cluster { position: fixed; right: 28px; bottom: 28px; width: 52px; height: 52px; z-index: 40; }
 .fab {
-  border: none; border-radius: 14px; display: grid; place-items: center;
+  border-radius: 14px; display: grid; place-items: center;
   cursor: pointer; box-shadow: var(--shadow-lg);
 }
+/* A glass bubble with the accent carried by the + alone, like the lone
+   action button beside the floating bar. */
 .main-fab {
-  position: absolute; right: 0; bottom: 0;
-  width: 52px; height: 52px; background: var(--text); color: var(--bg);
+  position: absolute; right: 0; bottom: 0; border-radius: 50%;
+  width: 52px; height: 52px; color: var(--accent);
   transition: transform .18s cubic-bezier(.22,1,.36,1), box-shadow .2s;
 }
 .main-fab:hover { transform: translateY(-1px); }
@@ -568,7 +597,7 @@ select {
 .fab.mini {
   width: 60px; min-height: 56px; flex-shrink: 0; padding: 7px 4px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); will-change: transform, opacity;
+  color: var(--text); will-change: transform, opacity;
 }
 /* Named actions — an icon alone left people guessing which of the four
    capture methods they were about to open. */
@@ -577,7 +606,7 @@ select {
 
 /* ── modals ── */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgb(0 0 0 / .45); backdrop-filter: blur(6px);
+  position: fixed; inset: 0; background: rgb(0 0 0 / .32); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   display: grid; place-items: center; z-index: 60; padding: 18px;
 }
 .modal {
@@ -1451,31 +1480,45 @@ select {
 /* ── mobile ── */
 @media (max-width: 760px) {
   .app { flex-direction: column; }
-  .nav {
-    order: 2; position: fixed; bottom: 0; left: 0; right: 0; top: auto; height: auto;
-    flex-direction: row; width: 100%; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-    border-right: none; border-top: 1px solid var(--line); z-index: 50;
+  /* A floating glass pill clear of the screen edges, with the + as its own
+     bubble to the right (.fab-cluster below) rather than notched into it.
+     --dock-gap / --dock-h are shared with the FAB so the two always line up. */
+  :root { --dock-gap: 14px; --dock-h: 62px; }
+  .nav, .nav.collapsed {
+    order: 2; position: fixed; top: auto; height: var(--dock-h); width: auto; margin: 0;
+    left: 16px; right: calc(16px + var(--dock-h) + 10px);
+    bottom: calc(var(--dock-gap) + env(safe-area-inset-bottom));
+    flex-direction: row; align-items: center; padding: 6px; gap: 4px;
+    border-radius: 999px; z-index: 50;
   }
   .nav-top, .nav-spacer, .sync-dot { display: none; }
-  .nav.collapsed { width: 100%; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
   .nav-item, .nav.collapsed .nav-item {
-    flex-direction: column; gap: 3px; font-size: .62rem; flex: 1;
-    padding: 9px 2px; align-items: center; justify-content: center;
+    flex: 1; height: 100%; padding: 0; border-radius: 999px;
+    align-items: center; justify-content: center;
   }
-  .nav-item svg { width: 20px; height: 20px; } /* bigger than the desktop 17px; the + FAB is untouched */
-  .nav.collapsed .nav-text { display: block; }   /* labels always show on mobile tab bar */
-  .nav-fab-slot { display: block; flex: 1; }      /* gap the centered FAB sits over */
+  .nav-item svg { width: 22px; height: 22px; }
+  /* Icons only, as in the floating bar this follows; aria-label and title
+     on each button still name it. */
+  .nav-text, .nav.collapsed .nav-text { display: none; }
+  .nav-item.active { background: var(--surface-2); box-shadow: inset 0 1px 0 var(--glass-edge); }
   /* Settings isn't a tab at all on mobile — it's reached via SettingsLink
      beside each screen's heading (.view-head-utils below) instead. */
   .settings-item, .desktop-only-item { display: none; }
   .main { padding: 0 16px 170px; }   /* top padding moved onto the sticky .view-head itself */
   .grid-2 { grid-template-columns: 1fr; }
   .filter-row { grid-template-columns: 1fr 1fr 1fr; }
-  /* Sits inside the bar's own height (button ~= bar height) rather than
-     poking up above it, centered over the gap reserved between Ledger/Budgets. */
-  .fab-cluster { left: 50%; right: auto; bottom: calc(env(safe-area-inset-bottom) + 3px); transform: translateX(-50%); z-index: 56; }
+  /* Its own bubble beside the floating bar, the same height so they read as
+     a pair. */
+  .fab-cluster {
+    right: 16px; bottom: calc(var(--dock-gap) + env(safe-area-inset-bottom));
+    width: var(--dock-h); height: var(--dock-h); z-index: 56;
+  }
+  .main-fab { width: var(--dock-h); height: var(--dock-h); }
+  .main-fab svg { width: 24px; height: 24px; }
+  /* Opens upward from the + and right-aligned with it, so the row of
+     capture buttons grows from the thumb's side. */
   .fab-minis {
-    flex-direction: row; left: 50%; right: auto; bottom: 80px; transform: translateX(-50%);
+    flex-direction: row; left: auto; right: 0; bottom: calc(var(--dock-h) + 12px);
     border-radius: 22px; padding: 10px; gap: 10px;
     background: transparent; border: 1px solid transparent; box-shadow: none;
     transition: background .15s, border-color .15s, box-shadow .15s;
@@ -1483,7 +1526,10 @@ select {
   /* Only the OPEN cluster gets visible chrome — otherwise this sat there as a
      permanently-visible empty pill even while "closed" (the mini buttons were
      individually hidden, but the container's own background/border weren't). */
-  .fab-cluster.open .fab-minis { background: var(--surface); border-color: var(--line-strong); box-shadow: var(--shadow-lg); }
+  .fab-cluster.open .fab-minis {
+    background: var(--surface); border-color: var(--line-strong); box-shadow: var(--shadow-lg), inset 0 1px 0 var(--glass-edge);
+    backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  }
   /* Mini buttons (and the pill itself) get a little bigger on mobile; the +
      that opens them stays exactly as-is per the ask. */
   .fab.mini { border: none; box-shadow: none; width: 64px; min-height: 60px; }
@@ -1500,7 +1546,7 @@ select {
   /* Above the tab bar + FAB rather than the desktop bottom-right corner,
      which is exactly where those live on mobile. */
   .notify-nudge {
-    bottom: calc(78px + env(safe-area-inset-bottom)); right: 12px; left: 12px;
+    bottom: calc(var(--dock-gap) + var(--dock-h) + 12px + env(safe-area-inset-bottom)); right: 12px; left: 12px;
     width: auto; max-width: none;
   }
   input, select { font-size: 16px; }   /* prevent iOS Safari auto-zoom on focus */
@@ -1551,3 +1597,38 @@ select {
   background: color-mix(in srgb, var(--amber, #f59e0b) 8%, var(--card));
 }
 .warn-card p { margin: 0; line-height: 1.5; }
+
+/* ═══ glass ═══
+   One definition for every pane that sits on the page's colour field, so
+   the frost, rim and shadow stay identical everywhere. Nested surfaces keep
+   their plain translucent --surface fill and no blur of their own: stacked
+   backdrop filters cost a lot on phones and add nothing you can see. */
+.nav, .card, .hero-card, .budget-card, .insight-tile, .coach-card, .kpi-strip,
+.modal, .auth-card, .install-prompt, .notify-nudge, .fab, .chat-sheet,
+.note-suggest, .view-error, .landing-preview, .landing-feature {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow), inset 0 1px 0 var(--glass-edge);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+.modal, .install-prompt, .notify-nudge, .fab, .nav, .note-suggest, .chat-sheet {
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--glass-edge);
+}
+/* The strip is the glass; its tiles are just dividers on it. */
+.kpi { background: transparent; }
+/* Sticky bars frost what scrolls under them instead of hiding it. The tint
+   is kept faint because the bar is only as wide as the content column: any
+   heavier and it shows as a box with hard edges before anything scrolls. */
+.view-head, .insights-controls, .period-row, .landing-nav {
+  background: color-mix(in srgb, var(--bg) 25%, transparent);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+/* A sheet sits inside .modal-backdrop, which already frosts the page. A
+   backdrop filter on the sheet itself can't see past that overlay, and in
+   Chrome it punches a sharp hole through the overlay's blur instead, so the
+   page reads through the sheet unfrosted. The overlay does the frosting;
+   the sheet is a dense tint with the glass rim. */
+.modal, .chat-sheet {
+  background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
