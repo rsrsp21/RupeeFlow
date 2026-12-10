@@ -127,6 +127,18 @@ export default function App({ children }) {
   // .main isn't its own scroll container, the window is, so it doesn't reset itself.
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
 
+  // The pinned header strips frost only once something has scrolled under
+  // them (html.scrolled in globals.css). A blurred strip narrower than the
+  // screen shows faint edges even over the plain background, so at the top
+  // of a screen, where there's nothing under it to frost, it stays clear.
+  useEffect(() => {
+    const root = document.documentElement;
+    const onScroll = () => root.classList.toggle('scrolled', window.scrollY > 2);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); root.classList.remove('scrolled'); };
+  }, []);
+
   // The daily-reminder push notification links to /?action=add so tapping it
   // jumps straight to the entry sheet instead of just opening the dashboard.
   // Read directly off window.location rather than useSearchParams(), which

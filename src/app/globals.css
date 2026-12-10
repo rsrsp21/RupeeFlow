@@ -1638,13 +1638,13 @@ select {
 }
 /* The strip is the glass; its tiles are just dividers on it. */
 .kpi { background: transparent; }
-/* Sticky bars frost what scrolls under them instead of hiding it. Blur only:
-   a bar is only as wide as the content column, so any tint or saturation
-   changes the colour field inside it and its edges show as lines even with
-   nothing scrolled under it. Blurring a smooth gradient leaves it unchanged,
-   so at rest the bar is invisible. */
-.view-head, .insights-controls, .landing-nav {
-  background: transparent;
+/* Sticky bars frost what scrolls under them instead of hiding it — but only
+   once something has (html.scrolled, set in App.jsx). A bar is only as wide
+   as the content column, and a blurred strip that narrow shows faint edges
+   even over the plain background, so at the top of a screen it stays clear. */
+.view-head, .insights-controls { background: transparent; transition: background .2s; }
+html.scrolled .view-head, html.scrolled .insights-controls {
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
 }
 /* A sheet sits inside .modal-backdrop, which already frosts the page. A
