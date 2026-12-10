@@ -408,7 +408,7 @@ export default function Insights() {
     <section className="view">
       <header className="view-head" ref={headRef}>
         <div>
-          <h2><Sparkles size={19} strokeWidth={2} /> Insights</h2>
+          <h2><LineChart size={19} strokeWidth={2} /> Insights</h2>
           <p className="sub">Analysis grounded in your actual entries</p>
         </div>
         <div className="view-head-utils"><SyncBadge /><MoneyLink /><SettingsLink /></div>

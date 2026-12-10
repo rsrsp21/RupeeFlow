@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Home, List, Sparkles, Wallet, PieChart, Settings, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Home, List, LineChart, Wallet, PieChart, Settings, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useStore } from '@/lib/client/store';
 
 // Four tabs is what the floating mobile bar fits, so they go to the four
@@ -15,7 +15,7 @@ const ITEMS = [
   ['dashboard', 'Home', Home],
   ['transactions', 'Ledger', List],
   ['budgets', 'Budgets', PieChart],
-  ['insights', 'Insights', Sparkles],
+  ['insights', 'Insights', LineChart],
   ['money', 'Money', Wallet, 'desktop-only-item'],
   // On mobile Settings isn't a tab at all — it's reached via SettingsLink
   // beside each screen's heading instead (see globals.css).

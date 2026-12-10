@@ -1103,11 +1103,14 @@ select {
      height (set in Insights.jsx, since it varies with the subtitle and font
      scaling). Both sticking at top:0 made these slide behind it. */
   position: sticky; top: var(--head-h, 62px); z-index: 14;
-  background: var(--bg); padding-top: 2px;
+  padding-top: 2px;
 }
 .period-row {
   display: flex; align-items: center; gap: 8px;
-  padding: 4px 0 10px; background: var(--bg);
+  /* No fill or frost of its own: it sits inside .insights-controls, which
+     already frosts, and a backdrop filter nested in another shows up as a
+     hard-edged box around this row. */
+  padding: 4px 0 10px; background: transparent;
 }
 .tab-bar {
   display: flex; gap: 4px; margin-bottom: var(--stack);
@@ -1638,7 +1641,7 @@ select {
 /* Sticky bars frost what scrolls under them instead of hiding it. The tint
    is kept faint because the bar is only as wide as the content column: any
    heavier and it shows as a box with hard edges before anything scrolls. */
-.view-head, .insights-controls, .period-row, .landing-nav {
+.view-head, .insights-controls, .landing-nav {
   background: color-mix(in srgb, var(--bg) 25%, transparent);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
