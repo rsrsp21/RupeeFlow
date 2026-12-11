@@ -152,6 +152,96 @@ function TwoViews() {
   );
 }
 
+// Hero chart: one month of spending against the budget's pace, drawn in.
+// Demo data, labelled as such on the page; the projection mirrors the
+// month-end estimate the app itself shows on Insights.
+const DAILY = [1200, 2100, 900, 3400, 800, 1500, 600, 2200, 1900, 1400, 2240];
+const BUDGET = 55000;
+const DAYS = 31;
+const CW = 320, CH = 150, PAD = 6;
+const cx = (d) => PAD + (d / DAYS) * (CW - PAD * 2);
+const cy = (v) => CH - PAD - (v / BUDGET) * (CH - PAD * 2 - 14);
+const CUM = DAILY.reduce((a, v) => [...a, a[a.length - 1] + v], [0]);
+const SPENT = CUM[CUM.length - 1];
+const TODAY = DAILY.length;
+const PROJECTED = Math.round((SPENT / TODAY) * DAYS);
+const LINE = CUM.map((v, d) => `${d ? 'L' : 'M'}${cx(d).toFixed(1)} ${cy(v).toFixed(1)}`).join(' ');
+const AREA = `${LINE} L${cx(TODAY).toFixed(1)} ${CH - PAD} L${cx(0)} ${CH - PAD} Z`;
+const CATS = [
+  { name: 'Food & Dining', pct: 38, amt: 6930 },
+  { name: 'Bills & Utilities', pct: 26, amt: 4740 },
+  { name: 'Transport', pct: 17, amt: 3100 },
+];
+const ease = [0.22, 1, 0.36, 1];
+const inr = (n) => '₹' + n.toLocaleString('en-IN');
+
+function HeroChart() {
+  return (
+    <div className="hero-chart">
+      <div className="hc-head">
+        <div>
+          <span className="hc-label">Spent this month</span>
+          <b className="hc-total">{inr(SPENT)}</b>
+        </div>
+        <span className="hc-pill">Under budget</span>
+      </div>
+
+      <svg className="hc-svg" viewBox={`0 0 ${CW} ${CH}`} role="img"
+        aria-label={`Demo chart: ${inr(SPENT)} spent by day ${TODAY}, projected ${inr(PROJECTED)} against a ${inr(BUDGET)} budget`}>
+        <defs>
+          <linearGradient id="hcFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--accent)" stopOpacity=".32" />
+            <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {[0.33, 0.66].map((f) => (
+          <line key={f} x1={PAD} x2={CW - PAD} y1={cy(BUDGET * f)} y2={cy(BUDGET * f)} className="hc-grid" />
+        ))}
+        <line x1={PAD} y1={cy(BUDGET)} x2={CW - PAD} y2={cy(BUDGET)} className="hc-pace" />
+        <text x={PAD} y={cy(BUDGET) - 5} className="hc-tag">Budget {inr(BUDGET)}</text>
+        <text x={cx(TODAY)} y={CH + 4} textAnchor="middle" className="hc-tag">Today</text>
+        <motion.line x1={cx(TODAY)} y1={cy(SPENT)} x2={cx(DAYS)} y2={cy(PROJECTED)} className="hc-proj"
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.5, duration: 0.5 }} />
+        <motion.text x={cx(DAYS) - 2} y={cy(PROJECTED) - 7} textAnchor="end" className="hc-tag hc-tag--proj"
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.7, duration: 0.5 }}>
+          Month end ≈ {inr(PROJECTED)}
+        </motion.text>
+        <motion.path d={AREA} fill="url(#hcFill)"
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.7, duration: 0.8 }} />
+        <motion.path d={LINE} className="hc-line"
+          initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 0.3, duration: 1.2, ease }} />
+        <motion.g initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 1.4, duration: 0.4, ease }} style={{ transformOrigin: `${cx(TODAY)}px ${cy(SPENT)}px` }}>
+          <circle cx={cx(TODAY)} cy={cy(SPENT)} r="9" className="hc-ping" />
+          <circle cx={cx(TODAY)} cy={cy(SPENT)} r="4" className="hc-dot" />
+        </motion.g>
+      </svg>
+
+      <ul className="hc-cats">
+        {CATS.map((c, i) => (
+          <li key={c.name}>
+            <span>{c.name}</span>
+            <b>{inr(c.amt)}</b>
+            <i><motion.em initial={{ scaleX: 0 }} animate={{ scaleX: c.pct / 40 }}
+              transition={{ delay: 0.9 + i * 0.12, duration: 0.7, ease }} /></i>
+          </li>
+        ))}
+      </ul>
+
+      <motion.div className="hc-chip hc-chip--sms" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 1.9, duration: 0.5, ease }}>
+        <MessageSquareText size={14} strokeWidth={2} />
+        <span>Swiggy <b>−₹386</b><small>added from bank SMS</small></span>
+      </motion.div>
+      <motion.div className="hc-chip hc-chip--tip" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 2.2, duration: 0.5, ease }}>
+        <Sparkles size={14} strokeWidth={2} />
+        <span>Food is down 18%<small>vs last month, same days</small></span>
+      </motion.div>
+    </div>
+  );
+}
+
 // The three ways in, each shown doing its job rather than described.
 function CaptureSpeak() {
   return (
@@ -254,7 +344,7 @@ export default function Landing() {
             <button className="btn primary" style={{ width: 'auto' }} onClick={open}>
               Get started free <ArrowRight size={15} />
             </button>
-            <a className="btn ghost" style={{ width: 'auto' }} href="#privacy">What we can see</a>
+            <a className="btn ghost" style={{ width: 'auto' }} href="#sealed">How it stays private</a>
           </div>
           <p className="landing-fine"><Check size={13} strokeWidth={2.4} /> Free <Check size={13} strokeWidth={2.4} /> No card <Check size={13} strokeWidth={2.4} /> Works offline</p>
         </motion.div>
@@ -262,8 +352,23 @@ export default function Landing() {
         <motion.div className="landing-visual"
           initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.65, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}>
+          <HeroChart />
+          <p className="landing-visual-note">Demo data</p>
+        </motion.div>
+      </section>
+
+      <section className="landing-sealed" id="sealed">
+        <motion.div className="landing-sealed-copy" {...rise()}>
+          <h2 className="landing-h2">Your phone reads it.<br />Our server can’t.</h2>
+          <p>
+            Every entry is locked on your phone before it syncs. What reaches us is scrambled text we have
+            no key for, plus when each record changed so your devices stay in step.
+          </p>
+          <a className="landing-privacy-more" href="#privacy">What we can and can’t see <ArrowRight size={13} /></a>
+        </motion.div>
+        <motion.div className="landing-sealed-demo" {...rise(1)}>
           <TwoViews />
-          <p className="landing-visual-note">Same four entries, two places. Demo data.</p>
+          <p className="landing-visual-note">Same entries, two places. Demo data.</p>
         </motion.div>
       </section>
 
