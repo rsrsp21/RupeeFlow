@@ -112,16 +112,14 @@ function TwoViews() {
           <em>readable</em>
         </div>
         <ul>
-          <AnimatePresence initial={false}>
-            {rows.map((e) => (
-              <motion.li key={e.note} layout="position"
-                initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
+          {rows.map((e, i) => (
+            <li key={i}>
+              <span key={e.note} className={`vp-row${fresh && i === 0 ? ' is-new' : ''}`}>
                 <span className="vp-note">{e.note}<small>{e.cat}</small></span>
                 <b className={e.amt > 0 ? 'pos' : ''}>{formatAmt(e.amt)}</b>
-              </motion.li>
-            ))}
-          </AnimatePresence>
+              </span>
+            </li>
+          ))}
         </ul>
       </div>
 
@@ -136,16 +134,14 @@ function TwoViews() {
           <em>sealed</em>
         </div>
         <ul aria-label="The same entries as the server stores them: scrambled text it has no key for">
-          <AnimatePresence initial={false}>
-            {rows.map((e, i) => (
-              <motion.li key={e.note} layout="position"
-                initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
+          {rows.map((e, i) => (
+            <li key={i}>
+              <span key={e.note} className={`vp-row vp-row--sealed${fresh && i === 0 ? ' is-new' : ''}`}>
                 <span className="vp-meta">rec_{recId(e)} · {e.time}</span>
                 <SealedLine entry={e} animate={fresh && i === 0} />
-              </motion.li>
-            ))}
-          </AnimatePresence>
+              </span>
+            </li>
+          ))}
         </ul>
       </div>
     </div>
