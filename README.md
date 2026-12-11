@@ -6,7 +6,7 @@
 
 **Effortless money tracking.**
 
-A minimalist, offline-first budget and expense tracker built for busy professionals. Speak or scan an expense, get AI categorization and weekly insights, and stay in sync across every device.
+An end-to-end encrypted, offline-first expense tracker built for India. Speak, scan, type or paste a bank SMS to log an expense, get AI categorization and weekly insights, and stay in sync across every device, while nobody but you, not even the server, can read your data.
 
 **[Live demo → rupeeflowindia.vercel.app](https://rupeeflowindia.vercel.app)**
 
@@ -41,7 +41,8 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 - **Speak an expense**: "450 lunch with client, 120 auto to office" becomes two correctly categorized ledger entries in one shot (Gemini transcribes and parses; understands Hinglish). Dates and accounts you mention are honoured, so "yesterday, 300 from HDFC" lands on yesterday in HDFC rather than today in your default account.
 - **Scan a receipt**: a photo fills in merchant, total (post-GST/discounts), date, and category; you just confirm.
 - **Quick add by text**: type a sentence instead of a form. Voice and text both understand withdrawals, transfers and transfer categories, not just spending.
-- **Share straight into the app**: share a receipt image from your gallery or another app to RupeeFlow (PWA share target) and it opens ready to scan.
+- **Import bank SMS**: paste one or many bank, card or UPI messages (or, on Android, share one straight from the Messages app) and review them as ready-made entries. Amounts, dates and reference numbers are read **on the device** by rules (`src/lib/smsParse.mjs`), so the AI can never invent a number. The AI only names the payee, picks a category from your own list, and reads formats the rules don't know, and it sees each message with account numbers, balances and reference numbers stripped first. OTPs, reminders, offers, failed payments and card-bill credits are skipped, ATM withdrawals become transfers to cash, and the same SMS imported twice is caught as a duplicate.
+- **Share straight into the app**: share a receipt image from your gallery to RupeeFlow (PWA share target) and it opens ready to scan; share a bank SMS and it opens in the SMS importer.
 - **Home-screen shortcuts and a widget**: long-press the installed app for Add / Speak / Scan / Ledger, and on Windows add a "Spent today" widget with quick add.
 - **Note-history autofill**: typing a note surfaces matching past entries (quantity and units are ignored, so "chicken 300g" and "chicken 300 grams" match), reuses your past wording, and fills category, account, and amount from what you picked last time.
 - **AI auto-categorize**: instant keyword rules as you type, with a one-tap AI fallback for anything new, primed with your own categorization history so it stays consistent.
@@ -96,9 +97,14 @@ A minimalist, offline-first budget and expense tracker built for busy profession
 **Notifications**
 - Four daily push slots, each saying something different: a **morning** recap of yesterday, an **afternoon** check-in with a bit of personality (today so far vs your own average), an **evening** summary with budget alerts (plus a weekly review on Sundays and a mid-month check), and a **late** nudge only if nothing has been logged since the evening one.
 - One toggle in Settings, and a gentle prompt after login to turn them on. Tapping a notification deep-links to the right screen.
+- The server only says which slot fired; each phone writes the message from its own data, so no amount ever passes through a notification server.
 
-**Minimalist UI**
-- Dark mode (default) and light, tabular numerals, spring animations, donut and trend charts. The design system is written up in [design.md](design.md).
+**Privacy you can check**
+- End-to-end encryption, sign-in on any device, QR device linking and a recovery code: see [Privacy](#privacy-end-to-end-encryption).
+- A plain-language [privacy policy](https://rupeeflowindia.vercel.app/privacy) and [terms](https://rupeeflowindia.vercel.app/terms) (`/privacy`, `/terms`) listing exactly what the server and the AI provider see, written for India's DPDP Act.
+
+**Glass UI**
+- Dark mode (default) and light, frosted-glass panels over a soft colour field, a floating sidebar and phone tab bar, floating dialogs (the Ask assistant included), tabular numerals, spring animations, donut and trend charts. Tokens and components live in `src/app/globals.css`.
 - Every screen is a real route, so browser back and Android's swipe-back walk the screens you visited instead of closing the app, and back dismisses an open sheet before leaving the screen.
 
 ## Privacy: end-to-end encryption
@@ -123,7 +129,8 @@ stores only blobs it has no key for.
 - **AI without storing anything.** AI features run on the server only for the
   length of the request, get only what that feature needs, and nothing is
   written to the database or logged. Ask sends the question, not the ledger
-  (see above). Run Gemini on a paid plan (paid API key or Vertex AI): on the
+  (see above), and bank SMS are sent with account numbers, balances and
+  reference numbers removed. Run Gemini on a paid plan (paid API key or Vertex AI): on the
   free tier Google may use what's sent to improve its products, which would
   break this promise.
 - **Notifications and the widget are written on the phone.** The server only
@@ -157,6 +164,8 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 │   │   │   ├── layout.jsx         # store + nav + FAB + modals + auth gate
 │   │   │   └── {page,ledger,money,budgets,insights,settings}/…
 │   │   ├── pair/page.jsx          # where a "Link a device" QR code lands
+│   │   ├── privacy/page.jsx       # privacy policy
+│   │   ├── terms/page.jsx         # terms of use
 │   │   ├── share-target/route.js  # fallback for the PWA share target (the SW handles it first)
 │   │   ├── globals.css            # design system (dark/light tokens)
 │   │   └── api/                   # backend (route handlers)
@@ -169,7 +178,7 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 │   │       ├── cron/notify/route.js      # ?slot=morning|afternoon|evening|late
 │   │       ├── health/route.js
 │   │       └── ai/{voice,parse,receipt,categorize,category-icon,insights,coach,
-│   │              budget-suggest,ask,chat-entry}/route.js
+│   │              budget-suggest,ask,chat-entry,sms}/route.js
 │   ├── lib/
 │   │   ├── db.js                  # Cloudflare D1 HTTP client + auto schema creation
 │   │   ├── vault.mjs              # end-to-end encryption: keys, recovery code, sealing (tested)
@@ -183,6 +192,7 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 │   │   ├── push.js                # web-push sender
 │   │   ├── svgSanitize.js         # cleans AI-drawn category icons
 │   │   ├── noteMatch.js           # note normalization + history matching (shared client/server)
+│   │   ├── smsParse.mjs           # on-device bank SMS reader + redaction before AI (tested)
 │   │   └── client/                # browser-side
 │   │       ├── store.jsx          # React context: state, sign-in, encrypted sync engine
 │   │       ├── idb.js             # IndexedDB (readable local copy + encrypted outbox + key)
@@ -191,7 +201,7 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 │   │       ├── exporters.js       # CSV/PDF/JSON export engine
 │   │       ├── period.js          # day/week/month/year ranges
 │   │       ├── speech.js          # speech in and out for the assistant
-│   │       ├── shareTarget.js     # picks up images shared into the app
+│   │       ├── shareTarget.js     # picks up images and text shared into the app
 │   │       ├── dailyCache.js
 │   │       ├── pushClient.js      # push subscription helpers
 │   │       └── constants.js       # categories, account types, money utils
@@ -205,12 +215,12 @@ The trade-offs are in [privacy-design.md](privacy-design.md).
 │       ├── money/    AccountsPanel · SavingsPanel
 │       ├── modals/   TxModal · VoiceModal · PromptModal · BudgetModal · ExportModal
 │       │             AccountModal · AddAccountModal · HoldingModal · ReconcileModal · ConfirmModal
-│       │             LinkDeviceModal
+│       │             LinkDeviceModal · ImportSmsModal
+│       ├── legal/    LegalPage (shared frame for /privacy and /terms)
 │       └── charts/   Donut · TrendBars · CategoryBars · Bars
-├── test/                          # money · analytics · asksql · vault (node:test)
+├── test/                          # money · analytics · asksql · vault · smsParse (node:test)
 ├── scripts/copy-sql-wasm.mjs      # copies SQLite's wasm into public/ before dev/build
 ├── public/                        # PWA: manifest (shortcuts, share target, widget), sw.js, icons
-├── design.md                      # design system
 ├── privacy-design.md              # how the end-to-end encryption works, and what it costs
 └── start-rupeeflow.bat            # Windows: install deps, open the browser, run dev
 ```
@@ -283,7 +293,7 @@ variables. See `.env.example` for the variable list.
 npm install
 cp .env.example .env    # fill in the CLOUDFLARE_* vars, JWT_SECRET, and Gemini configuration
 npm run dev              # http://localhost:3000
-npm test                 # money math, sync merge, analytics, Ask SQL guard, encryption (node:test)
+npm test                 # money math, sync merge, analytics, Ask SQL guard, encryption, SMS reader (node:test)
 ```
 
 On Windows, double-click `start-rupeeflow.bat` instead: it installs dependencies, opens the browser and starts the dev server.
@@ -295,11 +305,14 @@ shipped — a deleted entry resurrected by its own pre-delete copy, a transfer
 to a non-existent account cancelling its own outflow, an investment counted
 as spending, a sale for more than cost basis losing the profit. Those are the
 failures that lose trust permanently, so they get assertions rather than
-vigilance. The same goes for `test/analytics.test.mjs` (the local insights)
+vigilance. The same goes for `test/analytics.test.mjs` (the local insights),
 `test/asksql.test.mjs`, which checks that assistant-written SQL can never
 write anything or reach beyond its one table, and `test/vault.test.mjs`, which
 checks that a record only decrypts with the right key, for the right user, in
-the slot it was written for.
+the slot it was written for. `test/smsParse.test.mjs` pins real bank SMS
+templates (HDFC, SBI, ICICI, Axis, cards, salary, refunds, ATM) and checks that
+a balance is never read as the amount, that OTPs and reminders never become
+entries, and that what goes to the AI has no account digits or balances.
 
 Push notifications are optional. Leave the `VAPID_*` and `CRON_SECRET` vars blank to skip that setup (see `.env.example` for what each one does). To turn them on, generate keys with `npx web-push generate-vapid-keys`, then point four triggers from any external cron service at `/api/cron/notify?slot=morning`, `afternoon`, `evening` and `late`, each sending `Authorization: Bearer <CRON_SECRET>`. The server sends only which slot fired; each phone writes the actual message from its own data. Set `NEXT_PUBLIC_SITE_URL` to your deployed origin so shared images and link previews resolve.
 

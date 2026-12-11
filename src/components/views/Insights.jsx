@@ -824,7 +824,7 @@ export default function Insights() {
                         <>
                           <div className="util-bar">
                             <span className={`util-fill ${c.status}`}
-                              style={{ width: `${Math.min(100, c.utilPct)}%` }} />
+                              style={{ transform: `scaleX(${Math.min(100, c.utilPct) / 100})` }} />
                           </div>
                           <span className="muted small">
                             {c.utilPct}% of {rupees(c.limit)} · {rupees(c.available)} available

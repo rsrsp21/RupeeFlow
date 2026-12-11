@@ -181,7 +181,7 @@ select {
 .auth-steps { display: flex; justify-content: center; gap: 6px; margin: -14px 0 18px; }
 .auth-steps span {
   width: 6px; height: 6px; border-radius: 99px; background: var(--line-strong);
-  transition: background .2s, width .2s;
+  transition: background .2s;
 }
 .auth-steps span.on { width: 18px; background: var(--accent); }
 .auth-close { position: absolute; top: 12px; right: 12px; }
@@ -385,8 +385,12 @@ select {
      strip, matching the floating bar it becomes on a phone. */
   position: sticky; top: 12px; height: calc(100dvh - 24px); margin: 12px 0 12px 12px;
   border-radius: 22px; flex-shrink: 0;
-  transition: width .22s cubic-bezier(.22,1,.36,1), padding .22s ease;
 }
+/* The rail snaps to its new width (resizing a column every frame reflows the
+   whole page); the labels fade in as it opens so the change still reads. */
+.nav:not(.collapsed) .nav-text { animation: nav-label-in .2s cubic-bezier(.22,1,.36,1); }
+@keyframes nav-label-in { from { opacity: 0; transform: translateX(-4px); } }
+@media (prefers-reduced-motion: reduce) { .nav:not(.collapsed) .nav-text { animation: none; } }
 .nav.collapsed { width: 62px; padding-left: 9px; padding-right: 9px; }
 .nav-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 16px; }
 .nav.collapsed .nav-top { flex-direction: column; gap: 10px; }
@@ -535,7 +539,9 @@ select {
 .pill b { font-size: .95rem; color: var(--text); font-variant-numeric: tabular-nums; }
 .pill.income b { color: var(--green); } .pill.expense b { color: var(--red); }
 .budget-track { height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
-.budget-fill { height: 100%; width: 0; border-radius: 99px; background: var(--accent); transition: width .8s cubic-bezier(.22,1,.36,1); }
+/* Full width, scaled from the left: growing it by scale is drawn without
+   re-laying-out the page, which animating width is not. */
+.budget-fill { height: 100%; width: 100%; border-radius: 99px; background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform .8s cubic-bezier(.22,1,.36,1); }
 .budget-fill.over { background: var(--red); }
 .budget-line { font-size: .78rem; color: var(--muted); margin-top: 8px; }
 
@@ -899,12 +905,12 @@ select {
 .insight-tile {
   display: flex; gap: 9px; align-items: flex-start;
   background: var(--surface); border: 1px solid var(--line);
-  border-left: 2px solid var(--line-strong);
   border-radius: var(--radius-sm); padding: 9px 11px;
 }
-.insight-tile.warn { background: var(--red-soft); border-left-color: var(--red); }
-.insight-tile.good { background: var(--green-soft); border-left-color: var(--green); }
-.insight-tile.neutral { background: var(--accent-soft); border-left-color: var(--accent); }
+/* The tint and a matching rim carry the meaning; no side stripe. */
+.insight-tile.warn { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
+.insight-tile.good { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 32%, transparent); }
+.insight-tile.neutral { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
 .insight-ico { color: var(--muted); display: grid; place-items: center; margin-top: 1px; }
 .insight-tile.warn .insight-ico { color: var(--red); }
 .insight-tile.good .insight-ico { color: var(--green); }
@@ -1006,14 +1012,13 @@ select {
 
 .coach-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; }
 .coach-card {
-  background: var(--bg); border: 1px solid var(--line);
-  border-left: 2px solid var(--line-strong); border-radius: var(--radius-sm); padding: 12px 13px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 13px;
 }
-/* each kind gets its own hue, not just a border stripe, so the grid reads at a glance */
-.coach-card.win { background: var(--green-soft); border-left-color: var(--green); }
-.coach-card.risk { background: var(--red-soft); border-left-color: var(--red); }
-.coach-card.save { background: var(--accent-soft); border-left-color: var(--accent); }
-.coach-card.watch { background: var(--amber-soft); border-left-color: var(--amber); }
+/* each kind gets its own hue and a rim to match, so the grid reads at a glance */
+.coach-card.win { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 32%, transparent); }
+.coach-card.risk { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 32%, transparent); }
+.coach-card.save { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.coach-card.watch { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
 .coach-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
 .coach-kind {
   display: inline-flex; align-items: center; gap: 5px; font-size: .63rem; font-weight: 650;
@@ -1136,7 +1141,7 @@ select {
    never gets typed in where an outstanding balance belongs. */
 .callout {
   display: flex; gap: 10px; align-items: flex-start;
-  background: var(--red-soft); border: 1px solid transparent; border-left: 2px solid var(--red);
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 32%, transparent);
   border-radius: var(--radius-sm); padding: 11px 13px; font-size: .78rem; line-height: 1.5;
 }
 .callout svg { color: var(--red); flex-shrink: 0; margin-top: 2px; }
@@ -1389,7 +1394,7 @@ body:has(.chat-sheet-wrap[open]) { overflow: hidden; }
 .card-health-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .card-health-top b { font-size: .82rem; font-variant-numeric: tabular-nums; }
 .util-bar { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.util-fill { display: block; height: 100%; border-radius: 999px; transition: width .4s ease; }
+.util-fill { display: block; height: 100%; width: 100%; border-radius: 999px; transform-origin: left center; transition: transform .4s ease; }
 .util-fill.ok { background: var(--green); }
 .util-fill.watch { background: #d97706; }
 .util-fill.high { background: var(--red); }

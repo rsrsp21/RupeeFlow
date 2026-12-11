@@ -308,7 +308,7 @@ export default function Dashboard() {
         {overall > 0 && (
           <>
             <div className="budget-track">
-              <div className={`budget-fill ${mt.exp > overall ? 'over' : ''}`} style={{ width: `${pct}%` }} />
+              <div className={`budget-fill ${mt.exp > overall ? 'over' : ''}`} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
             </div>
             <div className={`pace-tag ${mt.exp > overall ? 'warn' : 'good'}`}>
               {mt.exp > overall
@@ -488,7 +488,7 @@ export default function Dashboard() {
                   </div>
                   <div className="budget-track">
                     <motion.div className={`budget-fill ${spent > eff ? 'over' : ''}`}
-                      initial={{ width: 0 }} animate={{ width: `${p}%` }}
+                      initial={{ scaleX: 0 }} animate={{ scaleX: Math.min(100, p) / 100 }}
                       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }} />
                   </div>
                 </div>

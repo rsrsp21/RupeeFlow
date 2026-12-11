@@ -213,7 +213,7 @@ export default function BudgetsPanel() {
                     </div>
                     <div className="budget-track">
                       <motion.div className={`budget-fill ${over ? 'over' : ''}`}
-                        initial={{ width: 0 }} animate={{ width: `${pct}%` }}
+                        initial={{ scaleX: 0 }} animate={{ scaleX: Math.min(100, pct) / 100 }}
                         transition={{ duration: 0.6, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] }} />
                       {!over && <span className="pace-marker" style={{ left: `${Math.min(100, expectedPct)}%` }} title="Expected pace" />}
                     </div>
