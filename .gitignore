@@ -10,3 +10,6 @@ out/
 
 # Copied from node_modules by scripts/copy-sql-wasm.mjs
 public/sqljs/
+
+# local video work, never shipped
+video/

@@ -1,27 +1,213 @@
 'use client';
-// Marketing landing page shown to signed-out visitors: hero and feature
-// highlights, with sign-in/sign-up opening as a modal rather than a section.
-import { useState } from 'react';
+// Marketing landing page shown to signed-out visitors. The page is built
+// around one idea: the same ledger seen from two places. The hero shows your
+// phone's readable copy beside the scrambled copy our server keeps, and each
+// new entry seals itself on the way across. Sign-in/sign-up opens as a modal.
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Mic, ScanLine, Sparkles, Target, WifiOff, ShieldCheck, ArrowRight, Lock, EyeOff, Smartphone, QrCode, Eye, KeyRound } from 'lucide-react';
+import {
+  Mic, ScanLine, MessageSquareText, Sparkles, Target, WifiOff, QrCode, ArrowRight,
+  Lock, EyeOff, Smartphone, Eye, KeyRound, Server, ShieldCheck, Check,
+} from 'lucide-react';
 import { TAGLINE } from '@/lib/client/constants';
 import { backdropMotion, panelMotion } from './modals/TxModal';
 import AuthView from './AuthView';
 import ThemeToggle from './ThemeToggle';
 
-const FEATURES = [
-  { Icon: Mic, title: 'Speak an expense', body: 'Say it naturally, like "450 lunch, 120 auto to office," and AI splits it into categorized entries.' },
-  { Icon: ScanLine, title: 'Scan any receipt', body: 'Snap a photo. Merchant, total, date and category are read automatically.' },
-  { Icon: Sparkles, title: 'AI-powered insights', body: 'A weekly review, a health score, and specific save/risk/win cards, grounded in your real data, not generic advice.' },
-  { Icon: Target, title: 'Budgets that keep pace', body: 'Category budgets with day-of-month pacing, so you know you’re on track before the month ends.' },
-  { Icon: WifiOff, title: 'Works fully offline', body: 'Installs as an app. Log expenses with no signal, and it syncs the moment you’re back online.' },
-  { Icon: QrCode, title: 'Every device, one key', body: 'Sign in on any phone or laptop, or link a new one by scanning a QR code. Your data follows you, still locked.' },
+// Demo entries for the hero. Synthetic: nobody's real ledger.
+const ENTRIES = [
+  { note: 'Lunch with client', cat: 'Food & Dining', amt: -450, time: '13:12' },
+  { note: 'Auto to office', cat: 'Transport', amt: -120, time: '09:41' },
+  { note: 'Salary · Acme', cat: 'Income', amt: 85000, time: '09:02' },
+  { note: 'Swiggy', cat: 'Food & Dining', amt: -386, time: '21:30' },
+  { note: 'Electricity bill', cat: 'Bills & Utilities', amt: -1200, time: '18:05' },
+  { note: 'Chai', cat: 'Food & Dining', amt: -30, time: '16:48' },
+  { note: 'Amazon', cat: 'Shopping', amt: -2499, time: '11:26' },
+];
+const VISIBLE = 4;
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+// A deterministic stand-in for a sealed record, so the server render and the
+// browser render agree. It only has to look like what the server stores.
+function sealed(text, len = 30) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
+    out += B64[(h >>> 0) % 64];
+  }
+  return out;
+}
+const recId = (e) => sealed(e.note + e.time, 6).toLowerCase();
+
+function formatAmt(p) {
+  const s = Math.abs(p).toLocaleString('en-IN');
+  return `${p < 0 ? '−' : '+'}₹${s}`;
+}
+
+// One server-side line. When it first appears it shows the readable text and
+// scrambles it left to right into the sealed form: the moment of encryption.
+function SealedLine({ entry, animate }) {
+  const target = sealed(entry.note + entry.cat + entry.amt);
+  const plain = `${entry.note} ${formatAmt(entry.amt)} ${entry.cat}`.padEnd(target.length, ' ').slice(0, target.length);
+  // Decided once, on mount: a line that started sealing always finishes,
+  // even after a newer entry takes the top spot.
+  const sealing = useRef(animate).current;
+  const [text, setText] = useState(sealing ? plain : target);
+  const [done, setDone] = useState(!sealing);
+
+  useEffect(() => {
+    if (!sealing) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setText(target); setDone(true); return; }
+    let edge = 0;
+    const id = setInterval(() => {
+      edge += 1;
+      let s = '';
+      for (let i = 0; i < target.length; i++) {
+        if (i < edge - 6) s += target[i];
+        else if (i < edge) s += B64[(Math.random() * 64) | 0];
+        else s += plain[i];
+      }
+      setText(s);
+      if (edge >= target.length + 6) { clearInterval(id); setText(target); setDone(true); }
+    }, 28);
+    return () => { clearInterval(id); setText(target); setDone(true); };
+  }, [sealing, plain, target]);
+
+  return (
+    <span className={`seal-blob${done ? ' is-sealed' : ''}`} aria-hidden="true">
+      <i>v1.</i>{text}
+    </span>
+  );
+}
+
+function TwoViews() {
+  const [head, setHead] = useState(0); // index of the newest entry shown
+  const [fresh, setFresh] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let visible = true;
+    const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; });
+    if (ref.current) io.observe(ref.current);
+    const id = setInterval(() => {
+      if (!visible || document.hidden) return;
+      setFresh(true);
+      setHead((h) => (h + 1) % ENTRIES.length);
+    }, 3600);
+    return () => { clearInterval(id); io.disconnect(); };
+  }, []);
+
+  const rows = Array.from({ length: VISIBLE }, (_, i) => ENTRIES[(head - i + ENTRIES.length * 2) % ENTRIES.length]);
+
+  return (
+    <div className="two-views" ref={ref}>
+      <div className="view-pane view-pane--phone">
+        <div className="view-pane-head">
+          <Smartphone size={14} strokeWidth={2} />
+          <span>On your phone</span>
+          <em>readable</em>
+        </div>
+        <ul>
+          <AnimatePresence initial={false}>
+            {rows.map((e) => (
+              <motion.li key={e.note} layout="position"
+                initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
+                <span className="vp-note">{e.note}<small>{e.cat}</small></span>
+                <b className={e.amt > 0 ? 'pos' : ''}>{formatAmt(e.amt)}</b>
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      </div>
+
+      <div className="view-bridge" aria-hidden="true">
+        <span><Lock size={13} strokeWidth={2.2} /></span>
+      </div>
+
+      <div className="view-pane view-pane--server">
+        <div className="view-pane-head">
+          <Server size={14} strokeWidth={2} />
+          <span>On our server</span>
+          <em>sealed</em>
+        </div>
+        <ul aria-label="The same entries as the server stores them: scrambled text it has no key for">
+          <AnimatePresence initial={false}>
+            {rows.map((e, i) => (
+              <motion.li key={e.note} layout="position"
+                initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
+                <span className="vp-meta">rec_{recId(e)} · {e.time}</span>
+                <SealedLine entry={e} animate={fresh && i === 0} />
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+// The three ways in, each shown doing its job rather than described.
+function CaptureSpeak() {
+  return (
+    <div className="cap-demo">
+      <p className="cap-said"><Mic size={14} strokeWidth={2} /> “450 lunch with client, 120 auto to office”</p>
+      <ul className="cap-out">
+        <li><span>Lunch with client<small>Food & Dining</small></span><b>−₹450</b></li>
+        <li><span>Auto to office<small>Transport</small></span><b>−₹120</b></li>
+      </ul>
+    </div>
+  );
+}
+function CaptureSms() {
+  return (
+    <div className="cap-demo">
+      <p className="cap-sms">
+        Rs.386.00 debited from A/c XX1234 on 11-12-26 to VPA swiggy@icici. UPI Ref 4321…
+      </p>
+      <ul className="cap-out">
+        <li><span>Swiggy<small>Food & Dining · HDFC</small></span><b>−₹386</b></li>
+      </ul>
+    </div>
+  );
+}
+function CaptureScan() {
+  return (
+    <div className="cap-demo">
+      <div className="cap-receipt" aria-hidden="true">
+        <b>FRESH MART</b>
+        <span>Atta 5kg<i>₹265</i></span>
+        <span>Milk ×4<i>₹116</i></span>
+        <span>Paneer<i>₹90</i></span>
+        <span className="tot">Total incl. GST<i>₹471</i></span>
+      </div>
+      <ul className="cap-out">
+        <li><span>Fresh Mart<small>Groceries · today</small></span><b>−₹471</b></li>
+      </ul>
+    </div>
+  );
+}
+
+const CAPTURE = [
+  { Icon: Mic, title: 'Say it', body: 'Speak the way you’d tell a friend, in English or Hinglish. One sentence can hold several entries.', Demo: CaptureSpeak },
+  { Icon: MessageSquareText, title: 'Paste a bank SMS', body: 'Share or paste bank, card and UPI messages. Amounts and dates are read on your phone; you review before anything is added.', Demo: CaptureSms },
+  { Icon: ScanLine, title: 'Scan the receipt', body: 'A photo gives you the merchant, the total after tax and discounts, the date and a category.', Demo: CaptureScan },
 ];
 
-// The privacy promise gets its own section rather than one feature tile:
-// it's the reason to trust everything else on the page, so it's said
-// plainly, with the trade-off included — a promise with no cost reads as
-// marketing, and the cost is the proof.
+const MORE = [
+  { Icon: Sparkles, title: 'Ask and insights', body: 'Ask “what did I spend on food in August?” and get a weekly review grounded in your own numbers.' },
+  { Icon: Target, title: 'Budgets that keep pace', body: 'Category budgets with day-of-month pacing and carry-forward.' },
+  { Icon: WifiOff, title: 'Works offline', body: 'Installs as an app. Log with no signal; it syncs when you’re back.' },
+  { Icon: QrCode, title: 'Every device, one key', body: 'Sign in anywhere, or link a new device by scanning a QR code.' },
+];
+
+// The privacy promise, said plainly with its costs included: a promise with
+// no cost reads as marketing, and the cost is the proof.
 const PRIVACY = [
   { Icon: Lock, title: 'Encrypted before sync', body: 'Your device locks each entry before sending it to RupeeFlow. Only a device you’ve signed in on can open the synced copy.' },
   { Icon: EyeOff, title: 'Your password stays with you', body: 'Your device proves you know your password without sending it to us. We can’t use the stored login details to read your ledger.' },
@@ -31,10 +217,16 @@ const PRIVACY = [
   { Icon: KeyRound, title: 'Save your recovery code', body: 'Keep the code from sign-up somewhere safe. If you forget your password and lose the code, we can’t recover your ledger for you.' },
 ];
 
-const PREVIEW_BARS = [38, 62, 45, 80, 55, 96, 70];
+const rise = (i = 0) => ({
+  initial: { opacity: 0, y: 14 },
+  whileInView: { opacity: 1, y: 0 },
+  viewport: { once: true, margin: '-60px' },
+  transition: { duration: 0.45, delay: i * 0.06, ease: [0.22, 1, 0.36, 1] },
+});
 
 export default function Landing() {
   const [authOpen, setAuthOpen] = useState(false);
+  const open = () => setAuthOpen(true);
 
   return (
     <div className="landing">
@@ -44,81 +236,88 @@ export default function Landing() {
           <span>RupeeFlow</span>
         </div>
         <div className="landing-nav-actions">
+          <a className="landing-nav-link" href="#privacy">Privacy</a>
           <ThemeToggle />
-          <button className="btn ghost sm" onClick={() => setAuthOpen(true)}>Sign in</button>
+          <button className="btn ghost sm" onClick={open}>Sign in</button>
         </div>
       </header>
 
       <section className="landing-hero">
         <motion.div className="landing-hero-text"
           initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
-          <span className="landing-badge"><ShieldCheck size={13} /> End-to-end encrypted<span className="landing-badge-more"> · even we can’t read your data</span></span>
-          <h1 className="landing-title">Know exactly where your money goes, without the spreadsheet.</h1>
+          <h1 className="landing-title">Know where <span>every rupee</span> goes.</h1>
           <p className="landing-sub">
-            RupeeFlow is an AI-powered expense tracker built for India: speak or scan an expense,
-            get a real budget with pacing, and a weekly review that actually says something useful.
+            Speak it, scan the receipt or paste the bank SMS. RupeeFlow files it under the right
+            category, keeps your budgets on pace, and tells you each week what changed.
           </p>
           <div className="landing-cta">
-            <button className="btn primary" style={{ width: 'auto' }} onClick={() => setAuthOpen(true)}>
+            <button className="btn primary" style={{ width: 'auto' }} onClick={open}>
               Get started free <ArrowRight size={15} />
             </button>
-            <span className="muted small">Free · No card required · Private by design</span>
+            <a className="btn ghost" style={{ width: 'auto' }} href="#privacy">What we can see</a>
           </div>
+          <p className="landing-fine"><Check size={13} strokeWidth={2.4} /> Free <Check size={13} strokeWidth={2.4} /> No card <Check size={13} strokeWidth={2.4} /> Works offline</p>
         </motion.div>
 
-        <motion.div className="landing-preview"
-          initial={{ opacity: 0, y: 24, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.6, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}>
-          <div className="landing-preview-head">
-            <span>Net balance</span>
-            <b>₹18,240</b>
-          </div>
-          <div className="landing-preview-bars">
-            {PREVIEW_BARS.map((h, i) => (
-              <motion.span key={i} initial={{ height: 0 }} animate={{ height: `${h}%` }}
-                transition={{ duration: 0.5, delay: 0.4 + i * 0.05, ease: [0.22, 1, 0.36, 1] }} />
-            ))}
-          </div>
-          <div className="landing-preview-stats">
-            <div><em>Spent</em><b>₹42,180</b></div>
-            <div><em>Budget used</em><b>78%</b></div>
-            <div><em>Saved</em><b className="good">₹6,500</b></div>
-          </div>
+        <motion.div className="landing-visual"
+          initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.65, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}>
+          <TwoViews />
+          <p className="landing-visual-note">Same four entries, two places. Demo data.</p>
         </motion.div>
       </section>
 
-      <section className="landing-privacy">
+      <section className="landing-capture">
+        <motion.h2 className="landing-h2" {...rise()}>Log it the way it happened.</motion.h2>
+        <div className="capture-list">
+          {CAPTURE.map(({ Icon, title, body, Demo }, i) => (
+            <motion.article className="capture-row" key={title} {...rise(i)}>
+              <div className="capture-copy">
+                <span className="capture-ico"><Icon size={18} strokeWidth={1.9} /></span>
+                <h3>{title}</h3>
+                <p>{body}</p>
+              </div>
+              <Demo />
+            </motion.article>
+          ))}
+        </div>
+        <ul className="more-list">
+          {MORE.map(({ Icon, title, body }, i) => (
+            <motion.li key={title} {...rise(i)}>
+              <Icon size={16} strokeWidth={1.9} />
+              <div><h3>{title}</h3><p>{body}</p></div>
+            </motion.li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="landing-privacy" id="privacy">
         <div className="landing-privacy-head">
-          <h2>Your money is your business. Not ours.</h2>
+          <span className="privacy-seal"><ShieldCheck size={20} strokeWidth={1.8} /></span>
+          <h2 className="landing-h2">Your money is your business. Not ours.</h2>
           <p>
             Your ledger syncs with end-to-end encryption. Here’s what stays private, what you share when you use AI, and how to keep access to your entries.
           </p>
+          <a className="landing-privacy-more" href="/privacy">Read the full privacy policy <ArrowRight size={13} /></a>
         </div>
-        <div className="landing-privacy-grid">
+        <dl className="landing-privacy-list">
           {PRIVACY.map(({ Icon, title, body }, i) => (
-            <motion.div className="landing-privacy-item" key={title}
-              initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }}
-              transition={{ duration: 0.4, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] }}>
-              <Icon size={17} strokeWidth={1.8} />
-              <div><h3>{title}</h3><p>{body}</p></div>
+            <motion.div className="landing-privacy-item" key={title} {...rise(i % 2)}>
+              <dt><Icon size={16} strokeWidth={1.9} />{title}</dt>
+              <dd>{body}</dd>
             </motion.div>
           ))}
-        </div>
-        <p className="landing-privacy-more">
-          <a href="/privacy">Read the full privacy policy</a>
-        </p>
+        </dl>
       </section>
 
-      <section className="landing-features">
-        {FEATURES.map(({ Icon, title, body }, i) => (
-          <motion.div className="landing-feature" key={title}
-            initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }}
-            transition={{ duration: 0.4, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] }}>
-            <span className="landing-feature-ico"><Icon size={18} strokeWidth={1.8} /></span>
-            <h3>{title}</h3>
-            <p>{body}</p>
-          </motion.div>
-        ))}
+      <section className="landing-close">
+        <motion.div className="landing-close-inner" {...rise()}>
+          <h2 className="landing-h2">Start your ledger in a minute.</h2>
+          <p>Make an account, save your recovery code, and log your first expense by voice.</p>
+          <button className="btn primary" style={{ width: 'auto' }} onClick={open}>
+            Get started free <ArrowRight size={15} />
+          </button>
+        </motion.div>
       </section>
 
       <footer className="landing-footer">
